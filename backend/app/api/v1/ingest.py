@@ -36,7 +36,12 @@ from fastapi import (
 from printstash_core.files import slugify
 from sqlmodel import Session, select
 
-from app.api.command_actor import CommandActor, command_session, require_command_writer
+from app.api.command_actor import (
+    CommandActor,
+    ScopedKeyAuthority,
+    command_session,
+    require_command_writer,
+)
 from app.api.command_execution import bounded_command
 from app.core.config import settings
 from app.core.errors import OperationError
@@ -69,6 +74,7 @@ from app.schemas.ingest import (
     UrlIngestRequest,
 )
 from app.schemas.jobs import JobAccepted
+from app.schemas.orca import OrcaNativeContextV2
 
 logger = get_logger(__name__)
 
@@ -185,6 +191,7 @@ def _accept_staged(
     staged: Path,
     size: int,
     sha256: str,
+    submission_key: str | None = None,
     **columns,
 ) -> JobAccepted:
     """Record the request, its Job and its lease together; then dispatch.
@@ -193,12 +200,26 @@ def _accept_staged(
     that cannot be recorded leaves no staged bytes behind.
     """
     assert user.id is not None
+    owner_user_id = user.id
     try:
-        request = requests.create(session, kind=kind, owner_user_id=user.id, **columns)
+        if submission_key is not None:
+            requests.lock_submission(session, submission_key)
+            duplicate = _duplicate_of(session, owner_user_id, submission_key)
+            if duplicate is not None:
+                session.rollback()
+                staged.unlink(missing_ok=True)
+                return duplicate
+            columns["selection"] = {
+                **(columns.get("selection") or {}),
+                "submission_key": submission_key,
+            }
+        request = requests.create(
+            session, kind=kind, owner_user_id=owner_user_id, **columns
+        )
         staging_leases.create_job_lease(
             session,
             job_id=request.job_id,
-            owner_user_id=user.id,
+            owner_user_id=owner_user_id,
             path=staged,
             size_bytes=size,
             sha256=sha256,
@@ -219,6 +240,13 @@ def _accept_staged(
         raise
     work_service.dispatch(job_id, requests.DEFINITIONS[kind])
     return JobAccepted(job_id=job_id)
+
+
+def _duplicate_of(session: Session, user_id: int, key: str) -> JobAccepted | None:
+    found = requests.live_submission(session, owner_user_id=user_id, key=key)
+    if found is None:
+        return None
+    return JobAccepted(job_id=found[0], state=found[1], duplicate=True)
 
 
 def _resolve_name(model_name: Optional[str], original_filename: str) -> str:
@@ -244,11 +272,13 @@ def _orca_suffix(original_filename: str) -> str:
         "attached as a Revision when native_context names one exact existing "
         "source Model. Unknown or ambiguous single-object sources are rejected; "
         "multi-object or unidentified exports remain standalone unless strict "
-        "mapping is requested. Its slicer metadata and thumbnail follow as "
+        "mapping is requested; a v2 context without a ref instead creates a "
+        "standalone Model. Its slicer metadata and thumbnail follow as "
         "derivatives. Returns a job_id to poll via GET /api/v1/jobs/{job_id}."
     ),
 )
 @bounded_command
+@allow_scoped_api_key(ApiKeyOperation.UPLOAD)
 def ingest_orca(
     file: UploadFile = UploadFileParam(..., description="The .gcode file"),
     model_name: Optional[str] = Form(None, description="Display name for the model"),
@@ -304,17 +334,50 @@ def ingest_orca(
         except orca.OrcaContextError as exc:
             raise HTTPException(status_code=422, detail=exc.code) from exc
 
+        is_v2 = isinstance(context, OrcaNativeContextV2)
+        submission_key = None
+        selection: dict[str, object] = {}
+        if submission_id is not None:
+            if context is None:
+                raise HTTPException(
+                    status_code=422, detail="orca_native_context_required"
+                )
+            assert current_user.id is not None
+            try:
+                key = orca.ingestion_key(current_user.id, submission_id, context)
+            except orca.OrcaContextError as exc:
+                raise HTTPException(status_code=422, detail=exc.code) from exc
+            selection["ingestion_key"] = key
+            if is_v2:
+                submission_key = key
+                # Before resolution: what the first attempt created must not
+                # turn its own retry into a different answer.
+                duplicate = _duplicate_of(session, current_user.id, key)
+                if duplicate is not None:
+                    return duplicate
+
         resolved_source_hash = source_hash
         attached_to_source = False
+        referenced = False
+        standalone_fallback = False
         if context is None:
             if strict_mapping:
                 raise HTTPException(
                     status_code=422, detail="orca_source_metadata_required"
                 )
-            selection: dict[str, object] = {}
         else:
-            resolution = orca.resolve_source_model(session, current_user, context)
-            if resolution.status == "matched":
+            try:
+                resolution = orca.resolve_source_model(session, current_user, context)
+            except orca.OrcaContextError as exc:
+                raise HTTPException(status_code=422, detail=exc.code) from exc
+            # A v2 sender without a ref keeps an unmatched export as its own Model.
+            standalone_fallback = (
+                is_v2
+                and not strict_mapping
+                and context.classification == "single_object"
+                and resolution.status in {"not_found", "ambiguous"}
+            )
+            if resolution.status in {"matched", "referenced"}:
                 assert resolution.model is not None
                 if source_hash and source_hash.lower() != resolution.model.hash.lower():
                     raise HTTPException(
@@ -322,35 +385,36 @@ def ingest_orca(
                     )
                 resolved_source_hash = resolution.model.hash
                 attached_to_source = True
-            elif (
-                resolution.status == "not_found"
-                and context.classification == "single_object"
-            ):
-                raise HTTPException(status_code=404, detail="orca_source_not_found")
-            elif resolution.status == "ambiguous":
-                raise HTTPException(status_code=409, detail="orca_source_ambiguous")
-            elif strict_mapping:
-                detail = (
-                    "orca_multi_object_not_attachable"
-                    if context.classification == "multi_object"
-                    else "orca_source_metadata_required"
-                )
-                raise HTTPException(status_code=422, detail=detail)
+                referenced = resolution.status == "referenced"
+            elif not standalone_fallback:
+                if (
+                    resolution.status == "not_found"
+                    and context.classification == "single_object"
+                ):
+                    raise HTTPException(status_code=404, detail="orca_source_not_found")
+                if resolution.status == "ambiguous":
+                    raise HTTPException(status_code=409, detail="orca_source_ambiguous")
+                if strict_mapping:
+                    detail = (
+                        "orca_multi_object_not_attachable"
+                        if context.classification == "multi_object"
+                        else "orca_source_metadata_required"
+                    )
+                    raise HTTPException(status_code=422, detail=detail)
             if source_hash and not attached_to_source:
                 raise HTTPException(
                     status_code=422, detail="orca_source_identity_conflict"
                 )
-            selection = {"native_context": orca.stored_context(context)}
-            if submission_id is not None:
-                assert current_user.id is not None
-                try:
-                    selection["ingestion_key"] = orca.ingestion_key(
-                        current_user.id, submission_id, context
-                    )
-                except orca.OrcaContextError as exc:
-                    raise HTTPException(status_code=422, detail=exc.code) from exc
-        if submission_id is not None and context is None:
-            raise HTTPException(status_code=422, detail="orca_native_context_required")
+            selection["native_context"] = orca.stored_context(context)
+            if is_v2:
+                authority = actor.authority
+                # Recorded beside the sender's unauthenticated `submitter` claim.
+                selection["authenticated"] = {
+                    "user_id": current_user.id,
+                    "api_key_id": authority.key_id
+                    if isinstance(authority, ScopedKeyAuthority)
+                    else None,
+                }
         selection.update(
             {
                 "revision_label": revision_label,
@@ -365,8 +429,17 @@ def ingest_orca(
                 "is_recommended": is_recommended,
             }
         )
-        _require_ingest_collection(session, current_user, collection)
+        if referenced:
+            # The revision stays with its Model, whose EDIT role was just proven.
+            collection = None
+        else:
+            _require_ingest_collection(session, current_user, collection)
         _validate_target_library(session, target_library_id)
+
+        if context is not None and standalone_fallback:
+            name = orca.standalone_name(context, model_name, original_filename)
+        else:
+            name = orca.display_name(context, model_name, original_filename)
 
         staged, staged_size, staged_hash = _stage_upload(file, suffix)
         return _accept_staged(
@@ -376,8 +449,9 @@ def ingest_orca(
             staged=staged,
             size=staged_size,
             sha256=staged_hash,
+            submission_key=submission_key,
             original_filename=original_filename,
-            model_name=orca.display_name(context, model_name, original_filename),
+            model_name=name,
             collection=collection,
             tags=tags,
             source_hash=resolved_source_hash,
@@ -417,6 +491,9 @@ def ingest_model(
         None,
         description="Write the blob into this external (NAS) library instead of vault",
     ),
+    submission_id: Optional[str] = Form(
+        None, description="Optional 64-hex retry identity; a repeat returns its Job"
+    ),
     authorization: ModelUploadActor = Depends(authorize_model_upload),
 ) -> JobAccepted:
     with command_session(authorization.actor) as (session, current_user):
@@ -433,8 +510,20 @@ def ingest_model(
             session, current_user, collection, authorization.collection_id
         )
         _validate_target_library(session, target_library_id)
+        if submission_id is not None:
+            try:
+                submission_id = orca.normalized_submission_id(submission_id)
+            except orca.OrcaContextError as exc:
+                raise HTTPException(status_code=422, detail=exc.code) from exc
 
         staged, staged_size, staged_hash = _stage_upload(file, suffix)
+        submission_key = (
+            None
+            if submission_id is None
+            else hashlib.sha256(
+                f"model-v1:{current_user.id}:{submission_id}:{staged_hash}".encode()
+            ).hexdigest()
+        )
         return _accept_staged(
             session,
             kind=IngestRequestKind.UPLOAD,
@@ -442,6 +531,7 @@ def ingest_model(
             staged=staged,
             size=staged_size,
             sha256=staged_hash,
+            submission_key=submission_key,
             original_filename=original_filename,
             model_name=_resolve_name(model_name, original_filename),
             collection=collection,

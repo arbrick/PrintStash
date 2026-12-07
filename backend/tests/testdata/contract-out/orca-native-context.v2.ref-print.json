@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "classification": "single_object",
+  "source": {"filename": "cube.stl", "object_count": 1},
+  "slicer": {},
+  "printer": {},
+  "filaments": [],
+  "process": {},
+  "print_stats": {},
+  "ref": {"model_id": 12, "file_id": 34},
+  "submitter": {
+    "app": "library-app",
+    "handoff_id": "0123456789abcdef0123456789abcdef",
+    "url": "http://slicer.local:6868",
+    "user_hint": "alex"
+  },
+  "requested_action": "print"
+}

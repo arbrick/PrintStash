@@ -16,6 +16,12 @@ file path as the final argument:
 /usr/bin/python3 /path/to/printstash_orca_push.py --url https://printstash.example.com --username YOUR_USERNAME --api-key psk_YOUR_KEY --collection "Functional/Brackets"
 ```
 
+`POST /api/v1/ingest/orca` also accepts a scoped ingest key (`psm_…`, access
+`library_upload` or `library_write`) sent directly as `Authorization: Bearer`, for
+tools that do not log in. The key acts with its owner's collection roles, so create
+it for a dedicated user and give it an expiry. The bundled hook still logs in with
+an account key.
+
 The script uses only Python's standard library. Keep the API key out of the
 script file and out of Orca custom G-code. `PRINTSTASH_URL`,
 `PRINTSTASH_USERNAME`, and `PRINTSTASH_API_KEY` can supply the three connection
@@ -126,7 +132,7 @@ defaults to 20 and is capped at 50.
 ## API contract
 
 `POST /api/v1/ingest/orca` is multipart form data with a required `file` and an
-optional version-1 `native_context` JSON string. The hook also sends a 64-character
+optional version-1 or version-2 `native_context` JSON string (at most 64 KiB). The hook also sends a 64-character
 hex `submission_id`. The normalized context contains `classification`, `source`,
 `slicer`, `printer`, `filaments`, `process`, `print_stats`, and `field_sources`.
 For example:
@@ -168,3 +174,22 @@ its terminal result identifies the Model and Artifact. Validation failures use
 `422`, an unknown exact source uses `404`, and an ambiguous exact source uses
 `409`. The full normalized context is returned as
 `files[].metadata.native_context` in Model detail responses.
+
+### Version 2
+
+Version 2 adds `ref`, `submitter`, `requested_action`, `printer.extruder_count`
+and per-filament `color`, `weight_g` and `length_mm`.
+
+- `ref.model_id` and `ref.file_id` (both or neither) name the source file the
+  G-code was sliced from and take precedence over filename matching. The file
+  must be a live STL, 3MF, OBJ or STEP file of that Model and the caller must be
+  able to edit it, otherwise `422 orca_source_ref_invalid`. A usable `ref` makes
+  `collection` unnecessary and ignored.
+- Without `ref` and without `strict_mapping`, an unknown or ambiguous
+  single-object source creates a standalone Model.
+- `submitter` is an unverified claim by the sender. `requested_action` never
+  starts a print.
+- Repeating a `submission_id` with the same context returns the existing Job with
+  `duplicate: true` unless that Job failed or was cancelled.
+  `POST /api/v1/ingest/model` accepts an optional `submission_id` with the same
+  rule, scoped to the file's bytes.

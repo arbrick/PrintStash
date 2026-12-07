@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "classification": "single_object",
+  "source": {"filename": "cube.stl", "object_count": 1},
+  "slicer": {"name": "PancakeSlicer", "version": "v0.5.11"},
+  "printer": {"preset": "Snapmaker U1 (0.4 nozzle)", "extruder_count": 4},
+  "filaments": [
+    {"type": "PLA", "preset": "Snapmaker PLA @U1", "color": "#FF0000", "weight_g": 4.2, "length_mm": 1400}
+  ],
+  "process": {"preset": "0.20 Standard @Snapmaker U1 (0.4 nozzle)"},
+  "print_stats": {"estimated_time_s": 1146}
+}
