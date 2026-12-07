@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "classification": "unknown",
+  "source": {},
+  "slicer": {
+    "name": "PancakeSlicer"
+  },
+  "printer": {},
+  "process": {},
+  "print_stats": {}
+}

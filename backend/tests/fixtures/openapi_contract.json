@@ -2017,6 +2017,18 @@
             "description": "Display name for the model",
             "title": "Model Name"
           },
+          "submission_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional 64-hex retry identity; a repeat returns its Job",
+            "title": "Submission Id"
+          },
           "tags": {
             "anyOf": [
               {
@@ -11771,6 +11783,11 @@
       "JobAccepted": {
         "description": "Returned by every endpoint that accepts background work.",
         "properties": {
+          "duplicate": {
+            "default": false,
+            "title": "Duplicate",
+            "type": "boolean"
+          },
           "job_id": {
             "title": "Job Id",
             "type": "string"
@@ -14433,12 +14450,27 @@
           "native_context": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/OrcaNativeContext"
+                "discriminator": {
+                  "mapping": {
+                    "1": "#/components/schemas/OrcaNativeContext",
+                    "2": "#/components/schemas/OrcaNativeContextV2"
+                  },
+                  "propertyName": "version"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/OrcaNativeContext"
+                  },
+                  {
+                    "$ref": "#/components/schemas/OrcaNativeContextV2"
+                  }
+                ]
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Native Context"
           },
           "nozzle_diameter_mm": {
             "anyOf": [
@@ -18602,6 +18634,73 @@
         "title": "OrcaFilamentContext",
         "type": "object"
       },
+      "OrcaFilamentContextV2": {
+        "additionalProperties": false,
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9A-Fa-f]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "length_mm": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Length Mm"
+          },
+          "preset": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          },
+          "weight_g": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight G"
+          }
+        },
+        "title": "OrcaFilamentContextV2",
+        "type": "object"
+      },
       "OrcaNativeContext": {
         "additionalProperties": false,
         "description": "One normalized source of truth for an Orca export.",
@@ -18662,6 +18761,113 @@
           "print_stats"
         ],
         "title": "OrcaNativeContext",
+        "type": "object"
+      },
+      "OrcaNativeContextV2": {
+        "additionalProperties": false,
+        "properties": {
+          "classification": {
+            "enum": [
+              "single_object",
+              "multi_object",
+              "unknown"
+            ],
+            "title": "Classification",
+            "type": "string"
+          },
+          "field_sources": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 128,
+            "title": "Field Sources",
+            "type": "object"
+          },
+          "filaments": {
+            "items": {
+              "$ref": "#/components/schemas/OrcaFilamentContextV2"
+            },
+            "maxItems": 32,
+            "title": "Filaments",
+            "type": "array"
+          },
+          "print_stats": {
+            "$ref": "#/components/schemas/OrcaPrintStatsContext"
+          },
+          "printer": {
+            "$ref": "#/components/schemas/OrcaPrinterContextV2"
+          },
+          "process": {
+            "$ref": "#/components/schemas/OrcaProcessContext"
+          },
+          "ref": {
+            "maxProperties": 16,
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,31}$": {
+                "anyOf": [
+                  {
+                    "maxLength": 256,
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "boolean"
+                  }
+                ]
+              }
+            },
+            "title": "Ref",
+            "type": "object"
+          },
+          "requested_action": {
+            "anyOf": [
+              {
+                "enum": [
+                  "save",
+                  "print"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested Action"
+          },
+          "slicer": {
+            "$ref": "#/components/schemas/OrcaSlicerContext"
+          },
+          "source": {
+            "$ref": "#/components/schemas/OrcaSourceContext"
+          },
+          "submitter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrcaSubmitterContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "const": 2,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "classification",
+          "source",
+          "slicer",
+          "printer",
+          "process",
+          "print_stats"
+        ],
+        "title": "OrcaNativeContextV2",
         "type": "object"
       },
       "OrcaObjectLabel": {
@@ -18778,6 +18984,50 @@
           }
         },
         "title": "OrcaPrinterContext",
+        "type": "object"
+      },
+      "OrcaPrinterContextV2": {
+        "additionalProperties": false,
+        "properties": {
+          "extruder_count": {
+            "anyOf": [
+              {
+                "maximum": 16.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extruder Count"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "preset": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset"
+          }
+        },
+        "title": "OrcaPrinterContextV2",
         "type": "object"
       },
       "OrcaProcessContext": {
@@ -18929,6 +19179,59 @@
           }
         },
         "title": "OrcaSourceContext",
+        "type": "object"
+      },
+      "OrcaSubmitterContext": {
+        "additionalProperties": false,
+        "description": "Claimed by the sender, never authenticated.",
+        "properties": {
+          "app": {
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "title": "App",
+            "type": "string"
+          },
+          "handoff_id": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handoff Id"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "pattern": "^https?://[^\\s]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "user_hint": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Hint"
+          }
+        },
+        "required": [
+          "app"
+        ],
+        "title": "OrcaSubmitterContext",
         "type": "object"
       },
       "OutlinerCollection": {
@@ -44811,7 +45114,7 @@
     },
     "/api/v1/ingest/orca": {
       "post": {
-        "description": "Multipart upload from the OrcaSlicer post-processing hook. The G-code is attached as a Revision when native_context names one exact existing source Model. Unknown or ambiguous single-object sources are rejected; multi-object or unidentified exports remain standalone unless strict mapping is requested. Its slicer metadata and thumbnail follow as derivatives. Returns a job_id to poll via GET /api/v1/jobs/{job_id}.",
+        "description": "Multipart upload from the OrcaSlicer post-processing hook. The G-code is attached as a Revision when native_context names one exact existing source Model. Unknown or ambiguous single-object sources are rejected; multi-object or unidentified exports remain standalone unless strict mapping is requested; a v2 context without a ref instead creates a standalone Model. Its slicer metadata and thumbnail follow as derivatives. Returns a job_id to poll via GET /api/v1/jobs/{job_id}.",
         "operationId": "ingest_orca_api_v1_ingest_orca_post",
         "requestBody": {
           "content": {

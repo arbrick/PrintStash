@@ -3322,6 +3322,7 @@
   "Your role does not allow this printer action.": "Your role does not allow this printer action.",
   "Unsupported file type.": "Unsupported file type.",
   "File exceeds the upload size limit.": "File exceeds the upload size limit.",
+  "The referenced source file cannot be used. Check that it exists and you can edit its model.": "The referenced source file cannot be used. Check that it exists and you can edit its model.",
   "Request exceeds the size limit.": "Request exceeds the size limit.",
   "No importable 3D files were found.": "No importable 3D files were found.",
   "Select at least one file to import.": "Select at least one file to import.",

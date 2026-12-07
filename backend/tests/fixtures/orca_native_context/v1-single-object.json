@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "classification": "single_object",
+  "source": {
+    "filename": "Calibration Cube.stl",
+    "basename": "Calibration Cube",
+    "first_object_name": "Calibration Cube",
+    "object_count": 1,
+    "instance_count": 1,
+    "plate_name": null,
+    "project_name": null,
+    "object_labels": [
+      {
+        "name": "Calibration Cube",
+        "object_id": "1",
+        "copy_index": 0
+      }
+    ]
+  },
+  "slicer": {
+    "name": "OrcaSlicer",
+    "version": "2.3.2"
+  },
+  "printer": {
+    "model": "Voron 2.4",
+    "preset": "Voron 0.4 nozzle"
+  },
+  "filaments": [
+    {
+      "type": "PLA",
+      "preset": "Generic PLA"
+    }
+  ],
+  "process": {
+    "preset": "0.20mm Standard"
+  },
+  "print_stats": {
+    "estimated_time_s": 1146,
+    "filament_weight_g": 4.6,
+    "filament_length_mm": 1540,
+    "filament_cost": 0.12
+  },
+  "field_sources": {
+    "source.filename": "plate_name"
+  }
+}

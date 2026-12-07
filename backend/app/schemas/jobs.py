@@ -116,6 +116,8 @@ class JobAccepted(BaseModel):
     job_id: str
     state: JobState = JobState.QUEUED
     message: str = "queued"
+    # True when a submission_id matched a live ingestion and its Job is returned.
+    duplicate: bool = False
 
 
 class DerivativeRead(BaseModel):
