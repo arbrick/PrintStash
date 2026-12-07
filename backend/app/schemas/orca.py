@@ -2,9 +2,20 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+    StringConstraints,
+    TypeAdapter,
+    field_validator,
+    model_validator,
+)
 
 
 class OrcaObjectLabel(BaseModel):
@@ -91,3 +102,60 @@ class OrcaNativeContext(BaseModel):
             if self.source.object_count is None or self.source.object_count < 2:
                 raise ValueError("multi_object_requires_multiple_sources")
         return self
+
+
+class OrcaPrinterContextV2(OrcaPrinterContext):
+    extruder_count: int | None = Field(default=None, ge=1, le=16)
+
+
+class OrcaFilamentContextV2(OrcaFilamentContext):
+    color: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
+    weight_g: float | None = Field(default=None, ge=0)
+    length_mm: float | None = Field(default=None, ge=0)
+
+
+class OrcaSubmitterContext(BaseModel):
+    """Claimed by the sender, never authenticated."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    app: str = Field(pattern=r"^[a-z][a-z0-9-]{0,31}$")
+    handoff_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    url: str | None = Field(default=None, pattern=r"^https?://[^\s]+$", max_length=2048)
+    user_hint: str | None = Field(default=None, max_length=200)
+
+
+OrcaRefKey = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
+OrcaRefValue = (
+    Annotated[StrictStr, StringConstraints(max_length=256)] | StrictInt | StrictBool
+)
+
+
+class OrcaNativeContextV2(OrcaNativeContext):
+    version: Literal[2]  # pyright: ignore[reportIncompatibleVariableOverride]
+    printer: OrcaPrinterContextV2
+    filaments: list[OrcaFilamentContextV2] = Field(  # pyright: ignore[reportIncompatibleVariableOverride]
+        default_factory=list, max_length=32
+    )
+    # Only model_id and file_id are interpreted; other keys are carried along.
+    ref: dict[OrcaRefKey, OrcaRefValue] = Field(default_factory=dict, max_length=16)
+    submitter: OrcaSubmitterContext | None = None
+    requested_action: Literal["save", "print"] | None = None
+
+    @field_validator("ref")
+    @classmethod
+    def validate_ref_pair(
+        cls, value: dict[str, str | int | bool]
+    ) -> dict[str, str | int | bool]:
+        ids = [value[key] for key in ("model_id", "file_id") if key in value]
+        if ids and (len(ids) != 2 or any(type(i) is not int or i < 1 for i in ids)):
+            raise ValueError("orca_source_ref_invalid")
+        return value
+
+
+OrcaContext = Annotated[
+    OrcaNativeContext | OrcaNativeContextV2, Field(discriminator="version")
+]
+ORCA_CONTEXT: TypeAdapter[OrcaNativeContext | OrcaNativeContextV2] = TypeAdapter(
+    OrcaContext
+)

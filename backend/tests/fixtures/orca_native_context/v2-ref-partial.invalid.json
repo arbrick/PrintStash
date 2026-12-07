@@ -1,0 +1,55 @@
+{
+  "version": 2,
+  "classification": "single_object",
+  "source": {
+    "filename": "Calibration Cube.stl",
+    "basename": "Calibration Cube",
+    "first_object_name": "Calibration Cube",
+    "object_count": 1,
+    "instance_count": 1
+  },
+  "slicer": {
+    "name": "PancakeSlicer",
+    "version": "v0.5.11"
+  },
+  "printer": {
+    "model": "Snapmaker U1",
+    "preset": "Snapmaker U1 (0.4 nozzle)",
+    "extruder_count": 4
+  },
+  "filaments": [
+    {
+      "type": "PLA",
+      "preset": "Snapmaker PLA @U1",
+      "color": "#F5F5F0",
+      "weight_g": 3.1,
+      "length_mm": 1040.2
+    },
+    {
+      "type": "PETG",
+      "preset": "Generic PETG @U1 0.4 nozzle",
+      "color": "#1C6FC6",
+      "weight_g": 1.5,
+      "length_mm": 480
+    }
+  ],
+  "process": {
+    "preset": "0.20 Standard @Snapmaker U1 (0.4 nozzle)"
+  },
+  "print_stats": {
+    "estimated_time_s": 1146,
+    "filament_weight_g": 4.6,
+    "filament_length_mm": 1540,
+    "filament_cost": 0.12
+  },
+  "ref": {
+    "model_id": 12
+  },
+  "submitter": {
+    "app": "pancakeslicer",
+    "handoff_id": "7e2c9a41d0b84f6a93e15c27b8d40f63",
+    "url": "http://localhost:6868/?handoff=7e2c9a41d0b84f6a93e15c27b8d40f63",
+    "user_hint": "alex"
+  },
+  "requested_action": "print"
+}

@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "classification": "unknown",
+  "source": {},
+  "slicer": {
+    "name": "PancakeSlicer"
+  },
+  "printer": {},
+  "process": {},
+  "print_stats": {},
+  "ref": {
+    "design_id": 12345,
+    "instance_id": 67890
+  },
+  "submitter": {
+    "app": "pancakeslicer"
+  },
+  "requested_action": "save"
+}

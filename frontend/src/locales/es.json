@@ -3096,6 +3096,7 @@
   "Your role does not allow this printer action.": "Tu rol no permite realizar esta acción en la impresora.",
   "Unsupported file type.": "Tipo de archivo no compatible.",
   "File exceeds the upload size limit.": "El archivo supera el tamaño máximo de carga.",
+  "The referenced source file cannot be used. Check that it exists and you can edit its model.": "No se puede usar el archivo de origen indicado. Comprueba que exista y que puedas editar su modelo.",
   "Request exceeds the size limit.": "La solicitud supera el tamaño máximo.",
   "No importable 3D files were found.": "No se encontraron archivos 3D que se puedan importar.",
   "Select at least one file to import.": "Selecciona al menos un archivo para importar.",

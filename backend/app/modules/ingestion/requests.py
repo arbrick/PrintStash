@@ -14,12 +14,22 @@ import json
 from enum import Enum
 from typing import Any
 
-from sqlmodel import Session
+from sqlalchemy import text
+from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.secrets import decrypt_secret, encrypt_secret
-from app.db.models import IngestRequest, IngestRequestKind, JobKind, User, WorkPriority
+from app.db.models import (
+    IngestRequest,
+    IngestRequestKind,
+    Job,
+    JobKind,
+    JobState,
+    User,
+    WorkPriority,
+)
 from app.db.session import get_session_factory
+from app.db.transactions import begin_write
 from app.modules.work import service as work_service
 
 _ENTRY_IDENTITY_VERSION_KEY = "_entry_identity_version"
@@ -79,6 +89,33 @@ def create(
     session.add(request)
     session.flush()
     return request
+
+
+def lock_submission(session: Session, key: str) -> None:
+    """Serialize concurrent submissions of one key until the caller commits."""
+    session.rollback()
+    begin_write(session, immediate=True)
+    if session.connection().dialect.name == "postgresql":
+        session.connection().execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": key}
+        )
+
+
+def live_submission(
+    session: Session, *, owner_user_id: int, key: str
+) -> tuple[str, JobState] | None:
+    """The newest Job of ``key`` that has not failed or been cancelled."""
+    row = session.exec(
+        select(Job.id, Job.state)
+        .join(IngestRequest, col(IngestRequest.job_id) == col(Job.id))
+        .where(
+            IngestRequest.owner_user_id == owner_user_id,
+            col(IngestRequest.selection_json).contains(f'"submission_key":"{key}"'),
+            col(Job.state).not_in((JobState.FAILED, JobState.CANCELLED)),
+        )
+        .order_by(col(Job.created_at).desc())
+    ).first()
+    return None if row is None else (row[0], JobState(row[1]))
 
 
 def load(session: Session, job_id: str) -> IngestRequest:

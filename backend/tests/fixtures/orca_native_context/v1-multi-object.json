@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "classification": "multi_object",
+  "source": {
+    "object_count": 3,
+    "instance_count": 3,
+    "project_name": "Desk set"
+  },
+  "slicer": {
+    "name": "OrcaSlicer",
+    "version": "2.3.2"
+  },
+  "printer": {},
+  "process": {},
+  "print_stats": {}
+}

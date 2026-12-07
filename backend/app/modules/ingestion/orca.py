@@ -15,7 +15,7 @@ from app.db.models import CollectionRole, File, FileType, Model, User
 from app.db.scopes import live
 from app.modules.identity import rbac
 from app.modules.library.model_views.access import accessible_live_model_ids_stmt
-from app.schemas.orca import OrcaNativeContext
+from app.schemas.orca import ORCA_CONTEXT, OrcaNativeContext, OrcaNativeContextV2
 
 SOURCE_FILE_TYPES = (
     FileType.STL,
@@ -24,6 +24,9 @@ SOURCE_FILE_TYPES = (
     FileType.STEP,
     FileType.DXF,
 )
+
+# A `ref` names only formats a slicer imports.
+REF_FILE_TYPES = (FileType.STL, FileType.THREE_MF, FileType.OBJ, FileType.STEP)
 
 
 class OrcaContextError(ValueError):
@@ -46,9 +49,13 @@ def parse_native_context(value: str | None) -> OrcaNativeContext | None:
     if len(value.encode("utf-8")) > 64 * 1024:
         raise OrcaContextError("orca_native_context_too_large")
     try:
-        return OrcaNativeContext.model_validate_json(value)
+        return ORCA_CONTEXT.validate_json(value)
     except ValidationError as exc:
-        raise OrcaContextError("orca_native_context_invalid") from exc
+        ref_only = all(
+            "orca_source_ref_invalid" in error["msg"] for error in exc.errors()
+        )
+        code = "orca_source_ref_invalid" if ref_only else "orca_native_context_invalid"
+        raise OrcaContextError(code) from exc
 
 
 def normalized_source_filename(value: str) -> str:
@@ -62,6 +69,8 @@ def normalized_source_filename(value: str) -> str:
 def resolve_source_model(
     session: Session, user: User, context: OrcaNativeContext
 ) -> SourceResolution:
+    if isinstance(context, OrcaNativeContextV2) and "model_id" in context.ref:
+        return _resolve_ref(session, user, context.ref)
     if context.classification != "single_object" or not context.source.filename:
         return SourceResolution("not_attachable")
     filename = normalized_source_filename(context.source.filename)
@@ -93,6 +102,39 @@ def resolve_source_model(
     return SourceResolution("matched", editable[0])
 
 
+def _resolve_ref(
+    session: Session, user: User, ref: dict[str, str | int | bool]
+) -> SourceResolution:
+    """The Model a `ref` names, if its file is a live source the user may edit."""
+    model = session.exec(
+        select(Model)
+        .join(File, File.model_id == Model.id)  # pyright: ignore[reportArgumentType]
+        .where(
+            Model.id == ref["model_id"],
+            File.id == ref["file_id"],
+            File.file_type.in_(REF_FILE_TYPES),  # type: ignore[union-attr]
+            live(File),
+            live(Model),
+        )
+    ).first()
+    # A root-collection Model has no role to grant: only a superuser edits it.
+    if model is None or not rbac.role_allows(
+        rbac.effective_collection_role(session, user, model.collection_id),
+        CollectionRole.EDIT,
+    ):
+        raise OrcaContextError("orca_source_ref_invalid")
+    return SourceResolution("referenced", model)
+
+
+def standalone_name(
+    context: OrcaNativeContext, model_name: str | None, original_filename: str
+) -> str:
+    """Name for a v2 export whose source filename could not be matched."""
+    filename = context.source.filename or original_filename
+    stem = Path(normalized_source_filename(filename)).stem
+    return (model_name or "").strip() or stem
+
+
 def display_name(
     context: OrcaNativeContext | None,
     legacy_name: str | None,
@@ -121,11 +163,23 @@ def stored_context(context: OrcaNativeContext | None) -> dict[str, object] | Non
 
 
 def ingestion_key(user_id: int, submission_id: str, context: OrcaNativeContext) -> str:
+    submission = normalized_submission_id(submission_id)
+    if isinstance(context, OrcaNativeContextV2):
+        # The follow-up action and the sender's labels do not make a new export.
+        prefix = "orca-v2"
+        payload = context.model_dump(
+            mode="json", exclude={"requested_action", "submitter"}
+        )
+    else:
+        prefix = "orca-v1"
+        payload = context.model_dump(mode="json")
+    identity = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(
+        f"{prefix}:{user_id}:{submission}:{identity}".encode()
+    ).hexdigest()
+
+
+def normalized_submission_id(submission_id: str) -> str:
     if re.fullmatch(r"[0-9a-fA-F]{64}", submission_id) is None:
         raise OrcaContextError("orca_submission_id_invalid")
-    identity = json.dumps(
-        context.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
-    )
-    return hashlib.sha256(
-        f"orca-v1:{user_id}:{submission_id.lower()}:{identity}".encode()
-    ).hexdigest()
+    return submission_id.lower()

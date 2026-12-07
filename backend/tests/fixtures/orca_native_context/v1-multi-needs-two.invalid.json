@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "classification": "multi_object",
+  "source": {
+    "object_count": 1
+  },
+  "slicer": {},
+  "printer": {},
+  "process": {},
+  "print_stats": {}
+}

@@ -156,6 +156,8 @@ const ERROR_MESSAGES = {
   unsupported_file_type: "Unsupported file type.",
   file_too_large: "File exceeds the upload size limit.",
   upload_too_large: "File exceeds the upload size limit.",
+  orca_source_ref_invalid:
+    "The referenced source file cannot be used. Check that it exists and you can edit its model.",
   artifact_upload_file_mismatch: "Choose the same file that started this upload.",
   artifact_upload_expired: "This upload expired. Start it again.",
   artifact_upload_state_conflict: "This upload changed elsewhere. Refresh and try again.",

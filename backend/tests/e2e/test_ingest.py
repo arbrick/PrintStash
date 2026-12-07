@@ -218,6 +218,55 @@ class TestOrcaLineage:
             "native_context"
         ] == OrcaNativeContext.model_validate(context).model_dump(mode="json")
 
+    @pytest.mark.asyncio
+    async def test_a_v2_ref_push_with_an_ingest_key_attaches_to_its_source(
+        self, api, tmp_path
+    ) -> None:
+        headers = await _setup_and_login(api, tmp_path)
+        source = await api.post(
+            "/api/v1/ingest/model",
+            files={
+                "file": (
+                    "part.stl",
+                    _microfaceted_stl(columns=2, rows=2),
+                    "application/sla",
+                )
+            },
+            headers=headers,
+        )
+        source_job = await _await_job(api, headers, source.json()["job_id"])
+        key = await api.post(
+            "/api/v1/auth/api-keys",
+            json={"name": "slicer", "access": "library_upload"},
+            headers=headers,
+        )
+        assert key.status_code == 200, key.text
+        key_headers = {"Authorization": f"Bearer {key.json()['api_key']}"}
+        context = {
+            "version": 2,
+            "classification": "unknown",
+            "source": {},
+            "slicer": {},
+            "printer": {},
+            "process": {},
+            "print_stats": {},
+            "ref": {
+                "model_id": source_job["model_id"],
+                "file_id": source_job["file_id"],
+            },
+        }
+
+        sliced = await api.post(
+            "/api/v1/ingest/orca",
+            files={"file": (FIXTURE.name, FIXTURE.read_bytes(), "text/plain")},
+            data={"native_context": json.dumps(context)},
+            headers=key_headers,
+        )
+
+        assert sliced.status_code == 202, sliced.text
+        job = await _await_job(api, key_headers, sliced.json()["job_id"])
+        assert job["model_id"] == source_job["model_id"]
+
 
 def _largest_component_fraction(mask: np.ndarray) -> float:
     """Return the dominant 8-connected component's share of visible pixels."""
