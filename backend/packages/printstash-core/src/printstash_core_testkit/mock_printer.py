@@ -26,8 +26,9 @@ import argparse
 import asyncio
 import json
 import math
+import os
 import time
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from hashlib import sha256
 from typing import Any, Optional
 
@@ -328,14 +329,120 @@ class MockState:
         }
 
 
+async def serve_websocket(
+    ws: WebSocket,
+    state: MockState,
+    extension: Callable[[dict, bool], Awaitable[bool]] | None = None,
+) -> None:
+    """Moonraker JSON-RPC; ``extension`` handles a profile's extra methods."""
+    await ws.accept()
+    authenticated = state.api_key is None
+
+    async def pusher(objects: dict[str, list[str] | None]) -> None:
+        while True:
+            await asyncio.sleep(PUSH_INTERVAL_S)
+            try:
+                await ws.send_text(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "notify_status_update",
+                            "params": [state.status(objects), time.time()],
+                        }
+                    )
+                )
+            except Exception:
+                return
+
+    push_task: Optional[asyncio.Task] = None
+    try:
+        while True:
+            raw = await ws.receive_text()
+            try:
+                msg = json.loads(raw)
+            except ValueError:
+                continue
+            if extension and await extension(msg, authenticated):
+                continue
+            if msg.get("method") == "server.connection.identify":
+                supplied_key = (msg.get("params") or {}).get("api_key")
+                if state.api_key and supplied_key != state.api_key:
+                    await ws.send_text(
+                        json.dumps(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": msg.get("id"),
+                                "error": {"code": 401, "message": "unauthorized"},
+                            }
+                        )
+                    )
+                    continue
+                authenticated = True
+                await ws.send_text(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": msg.get("id"),
+                            "result": {"connection_id": 1},
+                        }
+                    )
+                )
+                continue
+            if msg.get("method") == "printer.objects.subscribe":
+                if not authenticated:
+                    await ws.send_text(
+                        json.dumps(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": msg.get("id"),
+                                "error": {"code": 401, "message": "unauthorized"},
+                            }
+                        )
+                    )
+                    continue
+                objects = msg["params"]["objects"]
+                await ws.send_text(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": msg.get("id"),
+                            "result": {
+                                "status": state.status(objects),
+                                "eventtime": time.time(),
+                            },
+                        }
+                    )
+                )
+                if push_task is None:
+                    push_task = asyncio.create_task(pusher(objects))
+    except WebSocketDisconnect:
+        pass
+    finally:
+        if push_task is not None:
+            push_task.cancel()
+
+
 def create_app(
     *,
     total_mm: float = 1200.0,
     total_seconds: float = 600.0,
     print_seconds: float = 5.0,
     api_key: Optional[str] = None,
+    profile: str = "generic",
 ) -> tuple[FastAPI, MockState]:
     """Build the mock app and return it with its mutable state (for assertions)."""
+    if profile == "snapmaker_u1":
+        from .mock_snapmaker_u1 import U1State, create_u1_app
+
+        u1 = U1State(
+            total_mm=total_mm,
+            total_seconds=total_seconds,
+            print_seconds=print_seconds,
+            api_key=api_key,
+        )
+        return create_u1_app(u1), u1
+    if profile != "generic":
+        raise ValueError(f"Unknown mock printer profile: {profile}")
     state = MockState(
         total_mm=total_mm,
         total_seconds=total_seconds,
@@ -548,89 +655,7 @@ def create_app(
 
     @app.websocket("/websocket")
     async def websocket(ws: WebSocket) -> None:
-        await ws.accept()
-        authenticated = state.api_key is None
-
-        async def pusher(objects: dict[str, list[str] | None]) -> None:
-            while True:
-                await asyncio.sleep(PUSH_INTERVAL_S)
-                try:
-                    await ws.send_text(
-                        json.dumps(
-                            {
-                                "jsonrpc": "2.0",
-                                "method": "notify_status_update",
-                                "params": [state.status(objects), time.time()],
-                            }
-                        )
-                    )
-                except Exception:
-                    return
-
-        push_task: Optional[asyncio.Task] = None
-        try:
-            while True:
-                raw = await ws.receive_text()
-                try:
-                    msg = json.loads(raw)
-                except ValueError:
-                    continue
-                if msg.get("method") == "server.connection.identify":
-                    supplied_key = (msg.get("params") or {}).get("api_key")
-                    if state.api_key and supplied_key != state.api_key:
-                        await ws.send_text(
-                            json.dumps(
-                                {
-                                    "jsonrpc": "2.0",
-                                    "id": msg.get("id"),
-                                    "error": {"code": 401, "message": "unauthorized"},
-                                }
-                            )
-                        )
-                        continue
-                    authenticated = True
-                    await ws.send_text(
-                        json.dumps(
-                            {
-                                "jsonrpc": "2.0",
-                                "id": msg.get("id"),
-                                "result": {"connection_id": 1},
-                            }
-                        )
-                    )
-                    continue
-                if msg.get("method") == "printer.objects.subscribe":
-                    if not authenticated:
-                        await ws.send_text(
-                            json.dumps(
-                                {
-                                    "jsonrpc": "2.0",
-                                    "id": msg.get("id"),
-                                    "error": {"code": 401, "message": "unauthorized"},
-                                }
-                            )
-                        )
-                        continue
-                    objects = msg["params"]["objects"]
-                    await ws.send_text(
-                        json.dumps(
-                            {
-                                "jsonrpc": "2.0",
-                                "id": msg.get("id"),
-                                "result": {
-                                    "status": state.status(objects),
-                                    "eventtime": time.time(),
-                                },
-                            }
-                        )
-                    )
-                    if push_task is None:
-                        push_task = asyncio.create_task(pusher(objects))
-        except WebSocketDisconnect:
-            pass
-        finally:
-            if push_task is not None:
-                push_task.cancel()
+        await serve_websocket(ws, state)
 
     # -- Spoolman (mounted at /spoolman -> client appends /api/v1) -----------
 
@@ -688,7 +713,13 @@ def main() -> None:
     parser.add_argument("--total-seconds", type=float, default=600.0)
     parser.add_argument("--print-seconds", type=float, default=5.0)
     parser.add_argument("--api-key", default=None)
+    parser.add_argument(
+        "--profile", choices=["generic", "snapmaker_u1"], default="generic"
+    )
     args = parser.parse_args()
+    if args.profile == "snapmaker_u1":
+        args.port = int(os.environ.get("MOCK_U1_PORT") or args.port)
+        args.api_key = os.environ.get("MOCK_U1_API_KEY") or args.api_key
 
     import uvicorn
 
@@ -697,6 +728,7 @@ def main() -> None:
         total_seconds=args.total_seconds,
         print_seconds=args.print_seconds,
         api_key=args.api_key,
+        profile=args.profile,
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 
