@@ -17,6 +17,7 @@ from app.db.models import (
 )
 from tests.containers import fresh_postgres_database
 from tests.factories.analytics import build_statistics_vault
+from tests.factories.printers import newer_print_job_columns
 
 _PREVIOUS = "dd34304ada5b"
 
@@ -36,12 +37,12 @@ class TestPrintFailureCategoriesMigration:
         command.downgrade(config, _PREVIOUS)
         engine = create_engine(url)
         try:
-            with Session(engine) as session:
+            with newer_print_job_columns(engine), Session(engine) as session:
                 vault = build_statistics_vault(session)
                 job_id = vault.failed.id
             run_migrations(url)
             key = (AnalyticsFactKind.PRINT_JOB, job_id)
-            with Session(engine) as session:
+            with newer_print_job_columns(engine), Session(engine) as session:
                 assert session.get_one(PrintJob, job_id).state is PrintJobState.FAILED
                 assert session.get(PrintFailure, job_id) is None
                 baseline = session.get_one(AnalyticsChange, key).revision
@@ -64,7 +65,7 @@ class TestPrintFailureCategoriesMigration:
 
             command.downgrade(config, _PREVIOUS)
             assert not inspect(engine).has_table("print_failures")
-            with Session(engine) as session:
+            with newer_print_job_columns(engine), Session(engine) as session:
                 assert session.get_one(PrintJob, job_id).state is PrintJobState.FAILED
         finally:
             engine.dispose()

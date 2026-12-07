@@ -12,6 +12,7 @@ from typing import Callable
 
 from printstash_core.gcode import declared_print_artifact_format
 from printstash_core.printers.readiness import printer_status_ready
+from printstash_core.printers.tool_map import slot_mismatch
 from sqlalchemy import update
 from sqlmodel import Session
 
@@ -33,7 +34,7 @@ from app.db.models import (
 )
 from app.modules.identity import printer_rbac, rbac
 from app.modules.media.sliced_gcode import selected_plate
-from app.modules.printing import materials, production_costing
+from app.modules.printing import materials, production_costing, tool_maps
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     upsert_printer_file,
@@ -57,7 +58,11 @@ from app.schemas.printers import (
 logger = get_logger(__name__)
 
 
-async def require_ready_before_send(provider: PrinterProviderClient) -> None:
+async def require_ready_before_send(
+    provider: PrinterProviderClient,
+) -> dict | None:
+    """The status the printer was found ready with, when the provider needs one."""
+
     if provider.capabilities.requires_ready_before_send:
         try:
             status = await provider.query_status()
@@ -65,6 +70,8 @@ async def require_ready_before_send(provider: PrinterProviderClient) -> None:
             raise OperationError(exc.code, kind=ErrorKind.UPSTREAM) from exc
         if not printer_status_ready(provider, status):
             raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
+        return status
+    return None
 
 
 async def send_to_printer(
@@ -94,7 +101,17 @@ async def send_to_printer(
         raise OperationError("artifact_format_not_supported", kind=ErrorKind.CONFLICT)
     _require_file_role(session, current_user, f, CollectionRole.EDIT)
     plate_index = await asyncio.to_thread(selected_plate, f, payload.plate_index)
-    await require_ready_before_send(provider)
+    tool_map = payload.tool_map
+    filament_types = None
+    if tool_map is not None:
+        if not payload.start_print:
+            raise OperationError("tool_map_invalid", kind=ErrorKind.UNPROCESSABLE)
+        wanted = tool_maps.require_valid_request(
+            session, provider, tool_map, payload.file_id
+        )
+        if payload.compatibility_policy == CompatibilityPolicy.SAFE:
+            filament_types = wanted
+    status = await require_ready_before_send(provider)
     if payload.start_print:
         try:
             compatibility = materials.compatibility_for_printer(
@@ -109,6 +126,14 @@ async def send_to_printer(
             raise OperationError(
                 "material_mismatch_confirmation_required", kind=ErrorKind.CONFLICT
             )
+    if (
+        tool_map is not None
+        and status is not None
+        and slot_mismatch(
+            status["result"]["status"].get("material_slots"), tool_map, filament_types
+        )
+    ):
+        raise OperationError("printer_slot_mismatch", kind=ErrorKind.CONFLICT)
     backend = backend_provider()
     blob_exists = await asyncio.to_thread(backend.exists, f.path)
     if not blob_exists:
@@ -143,6 +168,7 @@ async def send_to_printer(
         spool_id=payload.spool_id,
         spool_name=payload.spool_name,
         spool_filament_id=payload.spool_filament_id,
+        tool_map=tool_map,
         compatibility_policy=payload.compatibility_policy,
         material_override_by=(
             current_user.id
@@ -170,6 +196,11 @@ async def send_to_printer(
             start_print=payload.start_print,
             subtask_id=job.provider_job_id,
             plate_index=plate_index,
+            tool_map=tool_map,
+            filament_types=filament_types,
+            still_wanted=None
+            if tool_map is None
+            else tool_maps.still_uploading(int(job.id)),
         )
     except ProviderError as exc:
         if exc.code == "job_not_uploading":

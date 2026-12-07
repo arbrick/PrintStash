@@ -15,9 +15,12 @@ credential — nothing here may resemble one.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any
 
+from sqlalchemy import Engine, inspect
 from sqlmodel import Session
 
 from app.db.models import (
@@ -227,6 +230,25 @@ def build_print_job(
             **overrides,
         ),
     )
+
+
+@contextmanager
+def newer_print_job_columns(engine: Engine) -> Iterator[None]:
+    """Let today's ORM use a vault stopped before ``print_jobs`` gained a column.
+
+    The column is removed again on exit, so the migration that adds it still runs.
+    """
+    present = {column["name"] for column in inspect(engine).get_columns("print_jobs")}
+    if "tool_map" in present:
+        yield
+        return
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ALTER TABLE print_jobs ADD COLUMN tool_map JSON")
+    try:
+        yield
+    finally:
+        with engine.begin() as connection:
+            connection.exec_driver_sql("ALTER TABLE print_jobs DROP COLUMN tool_map")
 
 
 def build_printer_tool(

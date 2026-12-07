@@ -20,7 +20,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TestRouter } from "@/test-support/router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SendToButtons, type SendToCommands } from "@/components/model-detail/send-to-buttons";
 import { clearLogin } from "@/lib/auth-store";
@@ -777,5 +777,154 @@ describe("SendToButtons sliced archives", () => {
     renderPanel({ open: true, filename: "project.gcode.3mf", plates: [] });
     expect(await screen.findByRole("alert")).toHaveTextContent("This 3MF has no sliced G-code");
     expect(screen.getByRole("button", { name: "Send to printer" })).toBeDisabled();
+  });
+});
+
+describe("Snapmaker U1 toolhead mapping", () => {
+  const u1 = aPrinter({ id: 7, name: "U1", provider_variant: "snapmaker_u1" });
+
+  function slot(tool: number, material_type: string, color_hex: string, state = "loaded") {
+    return { slot_key: `tool${tool}`, state, material_type, color_hex };
+  }
+
+  function loadToolheads(blue = "loaded") {
+    const slots = [
+      slot(0, "PLA", "#F5F5F0"),
+      slot(1, "PLA", "#1F2328"),
+      slot(2, "PLA", "#C62D2D"),
+      slot(3, "PETG", "#1C6FC6", blue),
+    ];
+    vi.stubGlobal("fetch", async () => Response.json({ tools: [], slots }));
+  }
+
+  function needs(...materials: [string, string][]) {
+    checkFleetCompatibility.mockResolvedValue({
+      file_id: 42,
+      requirements: materials.map(([material_type, color_hex], tool_index) => ({
+        tool_index,
+        material_type,
+        color_hex,
+      })),
+      nozzle_diameter_mm: null,
+      printers: [],
+    });
+  }
+
+  const TWO_COLOURS: [string, string][] = [
+    ["PLA", "#1F2328"],
+    ["PETG", "#1C6FC6"],
+  ];
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function openStart() {
+    await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Start print immediately" }));
+  }
+
+  const submit = () => screen.getByRole("button", { name: "Send & start print" });
+
+  it("sends the auto-matched map with a start", async () => {
+    loadToolheads();
+    needs(...TWO_COLOURS);
+    sendToPrinter.mockResolvedValue(queuedJob);
+    renderPanel({ printers: [u1] });
+
+    await openStart();
+    await screen.findByRole("button", { name: /^Filament 2/ });
+    await userEvent.click(submit());
+
+    await waitFor(() =>
+      expect(sendToPrinter).toHaveBeenCalledWith(
+        7,
+        expect.objectContaining({ start_print: true, tool_map: [1, 3] }),
+      ),
+    );
+  });
+
+  it("sends the map the user edited", async () => {
+    loadToolheads();
+    needs(...TWO_COLOURS);
+    sendToPrinter.mockResolvedValue(queuedJob);
+    renderPanel({ printers: [u1] });
+
+    await openStart();
+    await userEvent.click(await screen.findByRole("button", { name: /^Filament 1/ }));
+    await userEvent.click(await screen.findByRole("option", { name: /^Tool 3/ }));
+    await userEvent.click(submit());
+
+    await waitFor(() =>
+      expect(sendToPrinter).toHaveBeenCalledWith(7, expect.objectContaining({ tool_map: [2, 3] })),
+    );
+  });
+
+  it("blocks the start when a filament lands on an empty toolhead", async () => {
+    loadToolheads("empty");
+    needs(...TWO_COLOURS);
+    renderPanel({ printers: [u1] });
+
+    await openStart();
+    await userEvent.click(await screen.findByRole("button", { name: /^Filament 2/ }));
+    await userEvent.click(await screen.findByRole("option", { name: /^Tool 4/ }));
+
+    expect(submit()).toBeDisabled();
+  });
+
+  it("blocks the start for more than four filaments", async () => {
+    loadToolheads();
+    needs(...Array.from({ length: 5 }, (): [string, string] => ["PLA", "#000000"]));
+    renderPanel({ printers: [u1] });
+
+    await openStart();
+
+    expect(await screen.findAllByText("This file uses more than 4 filaments.")).not.toHaveLength(0);
+    expect(submit()).toBeDisabled();
+  });
+
+  it("sends no map with an upload only", async () => {
+    loadToolheads();
+    needs(...TWO_COLOURS);
+    sendToPrinter.mockResolvedValue(queuedJob);
+    renderPanel({ printers: [u1] });
+
+    await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+    await userEvent.click(screen.getAllByRole("button", { name: "Send to printer" }).at(-1)!);
+
+    await waitFor(() => expect(sendToPrinter).toHaveBeenCalled());
+    expect(sendToPrinter.mock.calls[0][1]).not.toHaveProperty("tool_map");
+  });
+
+  it("sends no map to another printer", async () => {
+    needs(...TWO_COLOURS);
+    sendToPrinter.mockResolvedValue(queuedJob);
+    renderPanel();
+
+    await openStart();
+    await userEvent.click(submit());
+
+    await waitFor(() => expect(sendToPrinter).toHaveBeenCalled());
+    expect(sendToPrinter.mock.calls[0][1]).not.toHaveProperty("tool_map");
+    expect(screen.queryByRole("button", { name: /^Filament 1/ })).not.toBeInTheDocument();
+  });
+
+  it("queues the map for the chosen printer", async () => {
+    loadToolheads();
+    needs(...TWO_COLOURS);
+    renderPanel({
+      printers: [u1],
+      initialDeliveryMode: "queue",
+      open: true,
+      preselectPrinterId: 7,
+    });
+
+    await userEvent.click(await screen.findByRole("radio", { name: "Choose printer" }));
+    await screen.findByRole("button", { name: /^Filament 2/ });
+    await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+
+    await waitFor(() =>
+      expect(enqueueFleetJob).toHaveBeenCalledWith(
+        expect.objectContaining({ printer_id: 7, strategy: "manual", tool_map: [1, 3] }),
+      ),
+    );
   });
 });

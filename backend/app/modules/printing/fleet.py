@@ -536,7 +536,11 @@ def enqueue_job(
     key = fingerprint = None
     if request_id is not None:
         key = sha256(f"{current_user.id}:{request_id}".encode()).hexdigest()
-        fingerprint = sha256(payload.model_dump_json().encode()).hexdigest()
+        # An absent map must not change the identity of pre-existing requests.
+        unset = {"tool_map"} if payload.tool_map is None else None
+        fingerprint = sha256(
+            payload.model_dump_json(exclude=unset).encode()
+        ).hexdigest()
         existing = _queued_request(session, key, fingerprint)
         if existing is not None:
             return existing
@@ -597,6 +601,7 @@ def enqueue_job(
         spool_id=payload.spool_id,
         spool_name=payload.spool_name,
         spool_filament_id=payload.spool_filament_id,
+        tool_map=payload.tool_map,
         requested_by=current_user.id,
         enqueue_request_key=key,
         enqueue_request_fingerprint=fingerprint,

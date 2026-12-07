@@ -6549,5 +6549,19 @@
   "Share of matching prints by day (UTC)": "Share of matching prints by day (UTC)",
   "Observed at evaluation": "Observed at evaluation",
   "Observed idle time (seconds)": "Observed idle time (seconds)",
-  "Required filament (g)": "Required filament (g)"
+  "Required filament (g)": "Required filament (g)",
+  "Couldn’t load the toolhead mapping.": "Couldn’t load the toolhead mapping.",
+  "Loading toolhead mapping…": "Loading toolhead mapping…",
+  "This file uses more than 4 filaments.": "This file uses more than 4 filaments.",
+  "A filament is mapped to an empty toolhead.": "A filament is mapped to an empty toolhead.",
+  "Toolheads on {value1}": "Toolheads on {value1}",
+  "This file lists no filaments, so the printer's current mapping applies.": "This file lists no filaments, so the printer's current mapping applies.",
+  "Filament {value1}": "Filament {value1}",
+  "Tool {value1}": "Tool {value1}",
+  "Queue one copy at a time to map toolheads.": "Queue one copy at a time to map toolheads.",
+  "A mapped toolhead is empty or holds a different material. Check the loaded filament and the mapping.": "A mapped toolhead is empty or holds a different material. Check the loaded filament and the mapping.",
+  "The toolhead mapping does not fit this file. Review it and try again.": "The toolhead mapping does not fit this file. Review it and try again.",
+  "This printer does not support toolhead mapping.": "This printer does not support toolhead mapping.",
+  "The printer rejected the toolhead mapping. The print was not started.": "The printer rejected the toolhead mapping. The print was not started.",
+  "The printer did not apply the toolhead mapping. The print was not started.": "The printer did not apply the toolhead mapping. The print was not started."
 }

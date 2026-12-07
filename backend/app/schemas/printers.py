@@ -277,6 +277,20 @@ class MoonrakerConfigRead(BaseModel):
     klipper_config: dict[str, Any] = Field(default_factory=dict)
 
 
+TOOL_MAP_SCHEMA: dict[str, Any] = {
+    "anyOf": [
+        {
+            "type": "array",
+            "items": {"type": "integer", "minimum": 0, "maximum": 3},
+            "minItems": 1,
+            "maxItems": 4,
+            "uniqueItems": True,
+        },
+        {"type": "null"},
+    ]
+}
+
+
 class SendToPrinter(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -291,6 +305,9 @@ class SendToPrinter(BaseModel):
     spool_name: Optional[str] = Field(default=None, max_length=256)
     spool_filament_id: Optional[int] = None
     compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE
+    # Untyped here so every violation answers ``tool_map_invalid``, not a
+    # generic validation error (lax mode would also coerce bools and floats).
+    tool_map: Any = Field(default=None, json_schema_extra=TOOL_MAP_SCHEMA)
 
     @field_validator("remote_filename")
     @classmethod
@@ -456,6 +473,7 @@ class PrintJobRead(BaseModel):
     operator_decided_by: Optional[int] = None
     operator_decided_at: Optional[datetime] = None
     spool_id: Optional[int] = None
+    tool_map: Optional[list[int]] = None
     spool_name: Optional[str] = None
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None

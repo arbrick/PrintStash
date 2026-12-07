@@ -6549,5 +6549,19 @@
   "Share of matching prints by day (UTC)": "Proporción de impresiones que cumplen la condición por día (UTC)",
   "Observed at evaluation": "Observado durante la evaluación",
   "Observed idle time (seconds)": "Tiempo inactivo observado (segundos)",
-  "Required filament (g)": "Filamento necesario (g)"
+  "Required filament (g)": "Filamento necesario (g)",
+  "Couldn’t load the toolhead mapping.": "No se pudo cargar la asignación de cabezales.",
+  "Loading toolhead mapping…": "Cargando la asignación de cabezales…",
+  "This file uses more than 4 filaments.": "Este archivo usa más de 4 filamentos.",
+  "A filament is mapped to an empty toolhead.": "Hay un filamento asignado a un cabezal vacío.",
+  "Toolheads on {value1}": "Cabezales de {value1}",
+  "This file lists no filaments, so the printer's current mapping applies.": "Este archivo no indica filamentos, así que se aplica la asignación actual de la impresora.",
+  "Filament {value1}": "Filamento {value1}",
+  "Tool {value1}": "Cabezal {value1}",
+  "Queue one copy at a time to map toolheads.": "Encola una copia cada vez para asignar cabezales.",
+  "A mapped toolhead is empty or holds a different material. Check the loaded filament and the mapping.": "Un cabezal asignado está vacío o tiene otro material. Comprueba el filamento cargado y la asignación.",
+  "The toolhead mapping does not fit this file. Review it and try again.": "La asignación de cabezales no corresponde a este archivo. Revísala e inténtalo de nuevo.",
+  "This printer does not support toolhead mapping.": "Esta impresora no admite la asignación de cabezales.",
+  "The printer rejected the toolhead mapping. The print was not started.": "La impresora rechazó la asignación de cabezales. No se inició la impresión.",
+  "The printer did not apply the toolhead mapping. The print was not started.": "La impresora no aplicó la asignación de cabezales. No se inició la impresión."
 }
