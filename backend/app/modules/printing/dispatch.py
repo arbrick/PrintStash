@@ -11,6 +11,7 @@ import asyncio
 from typing import Callable
 
 from printstash_core.gcode import declared_print_artifact_format
+from printstash_core.printers.readiness import printer_status_ready
 from sqlalchemy import update
 from sqlmodel import Session
 
@@ -62,13 +63,7 @@ async def require_ready_before_send(provider: PrinterProviderClient) -> None:
             status = await provider.query_status()
         except ProviderError as exc:
             raise OperationError(exc.code, kind=ErrorKind.UPSTREAM) from exc
-        state = str(
-            status.get("result", {})
-            .get("status", {})
-            .get("print_stats", {})
-            .get("state", "")
-        ).lower()
-        if state not in {"standby", "ready", "idle", "complete", "cancelled"}:
+        if not printer_status_ready(provider, status):
             raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
 
 
@@ -177,6 +172,10 @@ async def send_to_printer(
             plate_index=plate_index,
         )
     except ProviderError as exc:
+        if exc.code == "job_not_uploading":
+            # Cancelled while uploading; leave the row as the operator did.
+            session.refresh(job)
+            return _job_read(job, f)
         job.state = PrintJobState.FAILED
         job.error = _provider_action_code(exc)
         job.finished_at = utcnow()
@@ -228,7 +227,22 @@ async def send_to_printer(
     )
     session.commit()
     session.refresh(job)
-    out = PrintJobRead(
+    out = _job_read(job, f)
+    upsert_printer_file(
+        session,
+        printer_id=printer_id,
+        file_id=f.id,  # type: ignore[arg-type]
+        remote_filename=remote_name,
+        size_bytes=receipt.size_bytes,
+        sha256=receipt.sha256,
+        matched_by="upload_history",
+        plate_index=plate_index,
+    )
+    return out
+
+
+def _job_read(job: PrintJob, f: File) -> PrintJobRead:
+    return PrintJobRead(
         **job.model_dump(
             exclude={"artifact_capture_error_code", "artifact_capture_error_message"}
         ),
@@ -242,17 +256,6 @@ async def send_to_printer(
             ),
         ),
     )
-    upsert_printer_file(
-        session,
-        printer_id=printer_id,
-        file_id=f.id,  # type: ignore[arg-type]
-        remote_filename=remote_name,
-        size_bytes=receipt.size_bytes,
-        sha256=receipt.sha256,
-        matched_by="upload_history",
-        plate_index=plate_index,
-    )
-    return out
 
 
 def _provider_action_code(exc: ProviderError) -> str:

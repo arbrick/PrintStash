@@ -15,6 +15,7 @@ from .contracts import (
     PrinterClient,
     ProviderFactory,
     SnapshotCallback,
+    ToolMapClient,
 )
 from .models import (
     BambuConfig,
@@ -35,9 +36,11 @@ from .models import (
     ProviderId,
     PrusaLinkConfig,
     TemperatureSnapshot,
+    ToolMapSequenceError,
     ToolSnapshot,
     TuningControl,
 )
+from .readiness import printer_status_ready
 from .registry import ProviderRegistry
 
 __all__ = [
@@ -71,7 +74,10 @@ __all__ = [
     "SetupOption",
     "SnapshotCallback",
     "TemperatureSnapshot",
+    "ToolMapClient",
+    "ToolMapSequenceError",
     "ToolSnapshot",
     "TuningControl",
     "catalog_document",
+    "printer_status_ready",
 ]

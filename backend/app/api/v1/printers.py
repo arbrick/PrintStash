@@ -211,6 +211,17 @@ def _validate_provider_config(p: Printer) -> None:
             raise HTTPException(status_code=400, detail="octoprint_api_key_required")
 
 
+async def _resolve_u1_address(p: Printer) -> None:
+    if p.provider != PrinterProvider.MOONRAKER or p.provider_variant != "snapmaker_u1":
+        return
+    try:
+        p.moonraker_url = await printer_address.resolve_snapmaker_u1_url(
+            p.moonraker_url
+        )
+    except ProviderError as exc:
+        raise HTTPException(status_code=502, detail=exc.code) from exc
+
+
 def _to_read(p: Printer, role: PrinterRole = PrinterRole.ADMIN) -> PrinterRead:
     caps = capabilities_for_provider(p.provider)
     can_admin = printer_rbac.role_allows(role, PrinterRole.ADMIN)
@@ -668,6 +679,7 @@ async def create_printer(
         cost_profile_id=payload.cost_profile_id,
     )
     _validate_provider_config(p)
+    await _resolve_u1_address(p)
     p.detected_model = detect_printer_model(p)
     session.add(p)
     session.commit()
@@ -755,6 +767,8 @@ async def update_printer(
             )
         p.cost_profile_id = payload.cost_profile_id
     _validate_provider_config(p)
+    if payload.model_fields_set & {"provider", "moonraker_url", "provider_variant"}:
+        await _resolve_u1_address(p)
     p.detected_model = detect_printer_model(p)
     p.updated_at = utcnow()
     session.add(p)

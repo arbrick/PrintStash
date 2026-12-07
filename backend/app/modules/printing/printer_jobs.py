@@ -5,10 +5,13 @@ import secrets
 from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable, Sequence
 
 from printstash_core.gcode import PrintArtifactFormatError, classify_print_artifact
-from printstash_core.printers.contracts import ProjectPrintClient
+from printstash_core.printers.contracts import ProjectPrintClient, ToolMapClient
+from printstash_core.printers.models import ToolMapSequenceError
+from printstash_core.printers.readiness import printer_status_ready
+from printstash_core.printers.tool_map import slot_mismatch, validate_tool_map
 from sqlalchemy import case, update
 from sqlmodel import select
 
@@ -17,6 +20,7 @@ from app.core.metrics import record_fleet_dispatch
 from app.core.time import utcnow
 from app.db.models import (
     CollectionRole,
+    CompatibilityPolicy,
     File,
     FileType,
     JobPriority,
@@ -26,6 +30,7 @@ from app.db.models import (
     PrinterRole,
     PrintJob,
     PrintJobState,
+    RoutingStrategy,
     User,
 )
 from app.db.scopes import live
@@ -33,7 +38,7 @@ from app.db.session import get_session_factory
 from app.modules.identity import printer_rbac, rbac
 from app.modules.media.sliced_gcode import is_container, plate_toolpath
 from app.modules.media.three_mf_preview import EmbeddedGcodeError
-from app.modules.printing import fleet, production_costing
+from app.modules.printing import fleet, production_costing, tool_maps
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     upsert_printer_file,
@@ -184,8 +189,15 @@ async def transfer_artifact(
     mark_outcome_unknown: bool = False,
     subtask_id: str | None = None,
     plate_index: int | None = None,
+    tool_map: Sequence[int] | None = None,
+    filament_types: Sequence[str | None] | None = None,
+    still_wanted: Callable[[], Awaitable[bool]] | None = None,
 ) -> TransferReceipt:
     """Single storage-to-provider transfer seam for immediate and queued sends."""
+    mapped = start_print and tool_map is not None
+    # A non-null map is never ignored.
+    if mapped and not isinstance(provider, ToolMapClient):
+        raise ToolMapSequenceError(code="tool_map_unsupported")
     try:
         try:
             handle = resolve(artifact, backend=backend)
@@ -220,7 +232,19 @@ async def transfer_artifact(
                     size_bytes=local.stat().st_size,
                     sha256=await asyncio.to_thread(sha256_file, local),
                 )
+                if mapped:
+                    # An upload with print=false can start nothing, so its
+                    # failure keeps its own code.
+                    await provider.upload(local, remote_filename)
                 try:
+                    if mapped:
+                        await provider.start_with_tool_map(
+                            remote_filename,
+                            tool_map,
+                            filament_types=filament_types,
+                            still_wanted=still_wanted,
+                        )
+                        return receipt
                     await provider.upload(local, remote_filename)
                     if start_print:
                         if (
@@ -234,6 +258,8 @@ async def transfer_artifact(
                         else:
                             await provider.start(remote_filename)
                     return receipt
+                except ToolMapSequenceError:
+                    raise
                 except Exception as exc:
                     # Upload and start are non-transactional remote operations. A
                     # transport error can arrive after the printer accepted either
@@ -491,6 +517,10 @@ class DispatchContext:
     remote_filename: str
     plate_index: int | None
     subtask_id: str | None
+    tool_map: list[int] | None = None
+    filament_types: list[str | None] | None = None
+    routing_strategy: RoutingStrategy = RoutingStrategy.MANUAL
+    compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE
 
 
 def _load_dispatch_context(job_id: int) -> DispatchContext:
@@ -515,7 +545,14 @@ def _load_dispatch_context(job_id: int) -> DispatchContext:
             session.commit()
             session.refresh(printer)
             session.refresh(artifact)
+        tool_map = tool_maps.job_tool_map(job)
         return DispatchContext(
+            tool_map=tool_map,
+            filament_types=None
+            if tool_map is None
+            else tool_maps.filament_types(session, job.file_id),
+            routing_strategy=job.routing_strategy,
+            compatibility_policy=job.compatibility_policy,
             printer=printer,
             artifact=artifact,
             remote_filename=job.remote_filename,
@@ -581,27 +618,47 @@ async def _dispatch_claimed(job_id: int, provider_builder: ProviderBuilder) -> N
             "operation_not_supported_for_provider",
             code="operation_not_supported_for_provider",
         )
+    tool_map = context.tool_map
+    types = None
+    if tool_map is not None:
+        # The job may have been re-routed or re-queued: trust none of it.
+        if not isinstance(provider, ToolMapClient):
+            raise ToolMapSequenceError(code="tool_map_unsupported")
+        if context.routing_strategy != RoutingStrategy.MANUAL:
+            raise ToolMapSequenceError(code="tool_map_invalid")
+        wanted = context.filament_types
+        validate_tool_map(
+            tool_map, filament_count=None if wanted is None else len(wanted)
+        )
+        if context.compatibility_policy == CompatibilityPolicy.SAFE:
+            types = wanted
     if provider.capabilities.requires_ready_before_send:
         status = await provider.query_status()
-        state = str(
-            status.get("result", {})
-            .get("status", {})
-            .get("print_stats", {})
-            .get("state", "")
-        ).lower()
-        if state not in {"standby", "ready", "idle", "complete", "cancelled"}:
+        if not printer_status_ready(provider, status):
             raise ProviderError("printer_not_ready", code="printer_not_ready")
+        if tool_map is not None and slot_mismatch(
+            status["result"]["status"].get("material_slots"), tool_map, types
+        ):
+            raise ToolMapSequenceError(code="printer_slot_mismatch")
 
-    receipt = await transfer_artifact(
-        get_backend(),
-        provider,
-        artifact,
-        remote_filename,
-        start_print=True,
-        mark_outcome_unknown=True,
-        plate_index=context.plate_index,
-        subtask_id=context.subtask_id,
-    )
+    try:
+        receipt = await transfer_artifact(
+            get_backend(),
+            provider,
+            artifact,
+            remote_filename,
+            start_print=True,
+            mark_outcome_unknown=True,
+            plate_index=context.plate_index,
+            subtask_id=context.subtask_id,
+            tool_map=tool_map,
+            filament_types=types,
+            still_wanted=tool_maps.still_uploading(job_id),
+        )
+    except ToolMapSequenceError as exc:
+        if exc.code != "job_not_uploading":
+            raise
+        return  # Cancelled while uploading; the job stays as the operator left it.
 
     await asyncio.to_thread(_mark_dispatch_started, job_id, context, receipt)
 

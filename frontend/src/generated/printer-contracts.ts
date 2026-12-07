@@ -270,6 +270,13 @@ export const SHARED_PRINTER_CONTRACT = {
       "description": "Neptune 4, Pro, Plus, or Max using its Moonraker service."
     },
     {
+      "value": "snapmaker_u1",
+      "provider": "moonraker",
+      "variant": "snapmaker_u1",
+      "label": "Snapmaker U1 (beta)",
+      "description": "Snapmaker U1 using its Moonraker service, usually on port 80."
+    },
+    {
       "value": "prusalink",
       "provider": "prusalink",
       "variant": null,

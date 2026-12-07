@@ -320,6 +320,22 @@ describe("PrinterSetupForm", () => {
     });
   });
 
+  it("maps Snapmaker U1 setup to its Moonraker variant", async () => {
+    await openForm();
+    await userEvent.type(screen.getByLabelText("Printer name"), "U1");
+    await userEvent.selectOptions(screen.getByLabelText("Integration"), "snapmaker_u1");
+    await userEvent.type(screen.getByLabelText("Printer URL"), "192.168.1.60");
+    await userEvent.click(screen.getAllByRole("button", { name: /^add printer$/i }).at(-1)!);
+
+    await waitFor(() => expect(requestsWithMethod("POST")).toHaveLength(1));
+    const payload: PrinterCreate = JSON.parse(requestsWithMethod("POST")[0]!.body);
+    expect(payload).toMatchObject({
+      provider: "moonraker",
+      provider_variant: "snapmaker_u1",
+      moonraker_url: "192.168.1.60",
+    });
+  });
+
   it("explains that Centauri Carbon commands need the Mainboard ID while idle", async () => {
     await openForm();
     await userEvent.selectOptions(screen.getByLabelText("Integration"), "elegoo_centauri_carbon");

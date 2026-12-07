@@ -111,6 +111,15 @@ class ProviderError(RuntimeError):
         self.retryable = retryable
 
 
+class ToolMapSequenceError(ProviderError):
+    """A tool-mapped start failed closed; ``code`` is the persisted reason."""
+
+    def __init__(
+        self, detail: str | None = None, *, code: str, action_code: str | None = None
+    ) -> None:
+        super().__init__(detail or code, code=code, action_code=action_code or code)
+
+
 _UNSUPPORTED_ACTION_ORDER: tuple[Capability, ...] = (
     Capability.UPLOAD,
     Capability.LIST_FILES,

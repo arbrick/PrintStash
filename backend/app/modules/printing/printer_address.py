@@ -16,8 +16,10 @@ import socket
 from enum import StrEnum
 from urllib.parse import urlsplit
 
+import httpx
 from printstash_core.printers import ProviderError
 
+from app.core.http_client import get_http_client
 from app.db.models import Printer, PrinterProvider
 
 
@@ -59,6 +61,36 @@ async def _system_resolve(host: str) -> object:
     return await asyncio.get_running_loop().getaddrinfo(
         host, None, type=socket.SOCK_STREAM
     )
+
+
+async def _answers_moonraker(base_url: str) -> bool:
+    try:
+        response = await get_http_client().request(
+            "GET", f"{base_url}/server/info", timeout=5.0, follow_redirects=False
+        )
+        if response.status_code != 200:
+            return False
+        return "klippy_state" in response.json()["result"]
+    except httpx.HTTPError, ValueError, KeyError, TypeError:
+        return False
+
+
+async def resolve_snapmaker_u1_url(value: str) -> str:
+    """The U1 serves Moonraker on port 80; 7125 is tried when 80 does not answer.
+
+    An explicit port or ``https`` is taken as given.
+    """
+
+    url = value.strip().rstrip("/")
+    if "://" not in url:
+        url = f"http://{url}"
+    parts = urlsplit(url)
+    if parts.scheme != "http" or parts.port is not None or not parts.hostname:
+        return url
+    for candidate in (url, parts._replace(netloc=f"{parts.netloc}:7125").geturl()):
+        if await _answers_moonraker(candidate):
+            return candidate
+    raise ProviderError("printer_unreachable", code="printer_unreachable")
 
 
 async def check_printer_address(printer: Printer) -> None:
