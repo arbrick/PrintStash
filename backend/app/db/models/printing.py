@@ -588,6 +588,10 @@ class PrintJob(SQLModel, table=True):
     # cached label keeps history readable if the spool is later renamed/archived
     # in Spoolman. On measured completion, this spool is decremented by
     # filament_used_g (when Spoolman write-back is enabled).
+    # Physical tool per logical filament (tool-mapping printers only).
+    tool_map: Optional[list[int]] = Field(
+        default=None, sa_column=Column(JSON(none_as_null=True), nullable=True)
+    )
     spool_id: Optional[int] = Field(default=None, index=True)
     spool_name: Optional[str] = Field(default=None, max_length=256)
     # The Spoolman filament (type) the selected spool belongs to. Lets a print

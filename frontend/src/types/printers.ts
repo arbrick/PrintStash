@@ -314,6 +314,7 @@ export interface PrintJobRead {
   operator_gate_state?: "not_required" | "pending" | "released" | "held";
   operator_decided_by?: number | null;
   operator_decided_at?: string | null;
+  tool_map?: number[] | null;
   spool_id: number | null;
   spool_name: string | null;
   started_at: string | null;
@@ -362,6 +363,8 @@ export interface SendToPrinter {
   spool_name?: string | null;
   spool_filament_id?: number | null;
   compatibility_policy?: CompatibilityPolicy;
+  /** Physical tool per logical filament; Snapmaker U1 only. */
+  tool_map?: number[] | null;
 }
 
 export interface StartPrinterFile {
@@ -486,6 +489,7 @@ export interface QueueJobCreate {
   priority?: JobPriority;
   target_group?: string | null;
   compatibility_policy?: CompatibilityPolicy;
+  tool_map?: number[] | null;
 }
 
 export interface QueueJobUpdate {
@@ -553,13 +557,15 @@ export interface ManualMaterialStateUpdate {
   }>;
 }
 
+export interface ArtifactRequirement {
+  tool_index: number;
+  material_type: string | null;
+  color_hex: string | null;
+}
+
 export interface CompatibilityRead {
   file_id: number;
-  requirements: Array<{
-    tool_index: number;
-    material_type: string | null;
-    color_hex: string | null;
-  }>;
+  requirements: ArtifactRequirement[];
   nozzle_diameter_mm: number | null;
   printers: Array<{
     printer_id: number;

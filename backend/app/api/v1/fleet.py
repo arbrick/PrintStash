@@ -4,7 +4,16 @@ from itertools import batched
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    status,
+)
 from sqlmodel import Session, col, select
 
 from app.bootstrap.dependencies import get_hub
@@ -35,11 +44,13 @@ from app.modules.printing import (
     materials,
     print_options,
     print_spools,
+    tool_maps,
 )
 from app.modules.printing.jobs import wake_dispatch
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import reproducibility_payload
 from app.schemas.feed_assignments import FeedAssignmentRead
+from app.modules.printing.printer_provider import get_provider_client
 from app.schemas.fleet import (
     ActiveJobResolution,
     BatchCreate,
@@ -101,6 +112,23 @@ def _job_item(
                 else None
             ),
         ),
+    )
+
+
+def _require_queue_tool_map(
+    session: Session, request: Request, payload: QueueJobCreate
+) -> None:
+    # The slots a map was made for are only known for one chosen printer.
+    if payload.strategy != RoutingStrategy.MANUAL or payload.printer_id is None:
+        raise HTTPException(status_code=422, detail="tool_map_invalid")
+    printer = session.get(Printer, payload.printer_id)
+    if printer is None or printer.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="printer_not_found")
+    provider = get_provider_client(
+        printer, registry=request.app.state.printer_provider_registry
+    )
+    tool_maps.require_valid_request(
+        session, provider, payload.tool_map, payload.file_id
     )
 
 
@@ -229,6 +257,7 @@ def get_queue(
 @allow_mcp_printer_operation(McpPrinterOperation.QUEUE)
 async def create_queue_job(
     payload: QueueJobCreate,
+    request: Request,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
     request_id: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
@@ -250,6 +279,8 @@ async def create_queue_job(
             rbac.require_model_collection_role(
                 session, current_user, model.collection_id, CollectionRole.EDIT
             )
+    if payload.tool_map is not None:
+        _require_queue_tool_map(session, request, payload)
     try:
         job = fleet.enqueue_job(session, payload, current_user, request_id=request_id)
     except fleet.FleetError as exc:

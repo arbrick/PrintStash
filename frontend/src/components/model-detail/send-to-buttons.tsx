@@ -40,10 +40,13 @@ import {
   JobPriority,
   ModelPrinterFileRead,
   RoutingStrategy,
+  SendToPrinter,
 } from "@/types";
 import { formatPlateEstimate } from "./format-plate-estimate";
 import { revisionStatusLabel } from "./presentation";
 import { ChoiceField } from "./choice-field";
+import { ToolMapFields } from "./tool-map";
+import { useToolMaps } from "./use-tool-maps";
 import { QueueCorrectedEstimate, QueueHistoryAdvice } from "@/components/queue-advice";
 import { revisionLabel } from "@/features/printers/saved-revision";
 import {
@@ -313,6 +316,20 @@ export function SendToButtons({
       (queuePrinterId === null && preselectPrinterId === undefined ? queuePrinters[0] : undefined));
   const missingGroup =
     preparingModel && routingStrategy !== "manual" && !groups.includes(targetGroup);
+  // A map only travels with a start, and a queued one only with a chosen printer.
+  const toolMaps = useToolMaps(
+    selectedFile,
+    !showSend
+      ? []
+      : deliveryMode === "send"
+        ? startPrint
+          ? selectedPrinters
+          : []
+        : routingStrategy === "manual" && queuePrinter
+          ? [queuePrinter]
+          : [],
+    commands.checkFleetCompatibility,
+  );
 
   const feedTargets =
     !showSend || !sliced || plateIndex == null
@@ -395,6 +412,7 @@ export function SendToButtons({
           target_group: targetGroup.trim() || null,
           compatibility_policy: allowMismatch ? ("allow_mismatch" as const) : ("safe" as const),
         };
+        const queueMap = queuePrinter ? toolMaps.forPrinter(queuePrinter.id) : null;
         if (quantity > 1) {
           const batch = { ...payload, quantity };
           // An auto-routed batch spreads copies over printers the user never
@@ -405,7 +423,8 @@ export function SendToButtons({
             batch.spool_filament_id = null;
           }
           await commands.createFleetBatch(batch);
-        } else await commands.enqueueFleetJob(payload);
+        } else
+          await commands.enqueueFleetJob(queueMap ? { ...payload, tool_map: queueMap } : payload);
         requireSessionVersion(session);
         refreshFleet(commandClient, session);
         setShowSend(false);
@@ -449,7 +468,8 @@ export function SendToButtons({
         selectedPrinters.map(async (printer) => {
           const spool =
             selectedSpoolId !== "" ? spools.find((s) => s.id === selectedSpoolId) : undefined;
-          const job = await commands.sendToPrinter(printer.id, {
+          const toolMap = toolMaps.forPrinter(printer.id);
+          const request: SendToPrinter = {
             file_id: selectedFile,
             plate_index: sliced ? plateIndex : undefined,
             start_print: startPrint,
@@ -464,7 +484,9 @@ export function SendToButtons({
               : null,
             spool_filament_id: spool ? spool.filament_id : null,
             compatibility_policy: allowMismatch ? "allow_mismatch" : "safe",
-          });
+          };
+          if (toolMap) request.tool_map = toolMap;
+          const job = await commands.sendToPrinter(printer.id, request);
           requireSessionVersion(session);
           refreshFleet(commandClient, session);
           completed += 1;
@@ -620,12 +642,15 @@ export function SendToButtons({
                 ? uiText("modelDetail.chooseQueuePrinter")
                 : !validQuantity
                   ? uiText("Enter a whole number of copies, at least 1.")
-                  : null
+                  : quantity > 1 &&
+                      toolMaps.maps.some((map) => map.filaments.length > 0)
+                    ? uiText("Queue one copy at a time to map toolheads.")
+                    : toolMaps.blocked
             : selectedPrinters.length === 0
               ? uiText("modelDetail.choosePrinter")
               : preparingModel && onlineCount !== selectedPrinters.length
                 ? uiText("Choose online printers to send now.")
-                : null;
+                : toolMaps.blocked;
   const queueDestination =
     routingStrategy === "manual"
       ? (queuePrinter?.name ?? uiText("Choose printer"))
@@ -1359,6 +1384,11 @@ export function SendToButtons({
                         )}
                     </div>
                   )}
+                  <ToolMapFields
+                    maps={toolMaps.maps}
+                    disabled={sending}
+                    onAssign={toolMaps.assign}
+                  />
                   {deliveryMode === "send" && (
                     <PrintConfirmationField
                       label={uiText("Start after upload")}

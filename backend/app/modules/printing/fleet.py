@@ -627,10 +627,13 @@ def enqueue_job(
     key = fingerprint = None
     if request_id is not None:
         key = sha256(f"{current_user.id}:{request_id}".encode()).hexdigest()
+        unset = set()
+        if not payload.feed_assignment:
+            unset.add("feed_assignment")
+        if payload.tool_map is None:
+            unset.add("tool_map")
         fingerprint = sha256(
-            payload.model_dump_json(
-                exclude={"feed_assignment"} if not payload.feed_assignment else None
-            ).encode()
+            payload.model_dump_json(exclude=unset or None).encode()
         ).hexdigest()
         existing = _queued_request(session, key, fingerprint)
         if existing is not None:
@@ -703,6 +706,7 @@ def enqueue_job(
             if payload.compatibility_policy == CompatibilityPolicy.ALLOW_MISMATCH
             else None
         ),
+        tool_map=payload.tool_map,
         requested_by=current_user.id,
         enqueue_request_key=key,
         enqueue_request_fingerprint=fingerprint,

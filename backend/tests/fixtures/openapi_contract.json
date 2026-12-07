@@ -21452,6 +21452,20 @@
             ],
             "title": "Target Group"
           },
+          "tool_map": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Map"
+          },
           "toolpath_preview_url": {
             "anyOf": [
               {
@@ -25135,6 +25149,25 @@
               }
             ],
             "title": "Target Group"
+          },
+          "tool_map": {
+            "anyOf": [
+              {
+                "items": {
+                  "maximum": 3.0,
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "maxItems": 4,
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Map"
           }
         },
         "required": [
@@ -26696,6 +26729,25 @@
             "default": false,
             "title": "Start Print",
             "type": "boolean"
+          },
+          "tool_map": {
+            "anyOf": [
+              {
+                "items": {
+                  "maximum": 3.0,
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "maxItems": 4,
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Map"
           }
         },
         "required": [

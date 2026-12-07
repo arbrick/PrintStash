@@ -134,6 +134,7 @@ BACKGROUND_TASK_OWNERS = {
     "app/runtime/realtime.py": "the event bus's NOTIFY listener",
     "app/modules/printing/printer_hub.py": "printer connection supervisors",
     "app/modules/sources/library_watcher.py": "folder watchers, which nudge",
+    "app/modules/printing/tool_maps.py": "the printer tool-map recovery supervisor",
     "app/api/vault_generation.py": "an admission the request itself awaits",
     "app/api/v1/system.py": "a restart of this API process after the response",
 }

@@ -157,6 +157,7 @@ export type {
   MaintenanceLog,
   MaterialToolRead,
   MaterialSlotRead,
+  ArtifactRequirement,
   PrinterMaterialStateRead,
   ManualMaterialStateUpdate,
   CompatibilityRead,
