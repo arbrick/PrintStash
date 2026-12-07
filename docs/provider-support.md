@@ -312,6 +312,23 @@ failure, so history recovers at most one run per file, as completed or failed.
 Physical-printer coverage is still expanding, so supervise first prints after
 adding or updating an OctoPrint device.
 
+## Snapmaker U1 (beta)
+
+The U1 uses the Moonraker provider through a Snapmaker-specific setup preset.
+An address without a port is probed on port 80, then 7125. If the printer answers
+HTTP 401, add the PrintStash host to Moonraker's `trusted_clients`.
+
+| Area | Status |
+| --- | --- |
+| Monitoring | 4 toolheads and 4 material feeds, read from the printer |
+| Send and start | Same actions as Moonraker; readiness also requires Klipper ready, not paused and no running macro |
+| Tool-mapped start | Provider support only: the map is written, read back and re-checked before the start, and fails closed |
+| Camera | Not implemented |
+| Evidence | Automated tests against a mock; not validated on hardware |
+
+`VAULT_U1_RESET_MAP_AFTER_PRINT` (default `true`) restores the identity tool map
+after a tool-mapped print that PrintStash started.
+
 ## Elegoo Neptune 4 family
 
 Neptune 4, 4 Pro, 4 Plus, and 4 Max use the Moonraker provider through a

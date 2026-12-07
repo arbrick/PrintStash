@@ -98,13 +98,16 @@ class DispatchSource:
 
 
 def _drain(ctx: JobContext) -> None:
+    from app.modules.printing import tool_maps
     from app.modules.printing.printer_jobs import (
         drain_dispatch_queue,
         reconcile_stranded_dispatches,
         scheduler_status,
     )
 
+    mapped = tool_maps.stranded_claims()
     stranded = reconcile_stranded_dispatches()
+    run_async(tool_maps.recover_tool_maps(provider_builder(), job_ids=mapped))
     dispatched = run_async(
         drain_dispatch_queue(provider_builder(), budget_seconds=SLICE_SECONDS)
     )

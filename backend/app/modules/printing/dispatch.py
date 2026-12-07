@@ -11,6 +11,7 @@ import asyncio
 from typing import Callable
 
 from printstash_core.gcode import declared_print_artifact_format
+from printstash_core.printers.readiness import printer_status_ready
 from sqlalchemy import update
 from sqlmodel import Session
 
@@ -69,13 +70,7 @@ async def require_ready_before_send(provider: PrinterProviderClient) -> None:
             status = await provider.query_status()
         except ProviderError as exc:
             raise OperationError(exc.code, kind=ErrorKind.UPSTREAM) from exc
-        state = str(
-            status.get("result", {})
-            .get("status", {})
-            .get("print_stats", {})
-            .get("state", "")
-        ).lower()
-        if state not in {"standby", "ready", "idle", "complete", "cancelled", "error"}:
+        if not printer_status_ready(provider, status):
             raise OperationError("printer_not_ready", kind=ErrorKind.CONFLICT)
 
 
@@ -207,6 +202,11 @@ async def send_to_printer(
             else None,
         )
     except (ProviderError, PrinterJobError) as exc:
+        if isinstance(exc, ProviderError) and exc.code == "job_not_uploading":
+            dispatch_leases.release(session, job_id)
+            session.commit()
+            session.refresh(job)
+            return _job_read(session, job, f, bool(payload.feed_assignment))
         code = (
             _provider_action_code(exc) if isinstance(exc, ProviderError) else exc.code
         )
@@ -251,11 +251,29 @@ async def send_to_printer(
     dispatch_leases.release(session, job_id)
     session.commit()
     session.refresh(job)
-    out = PrintJobRead(
+    out = _job_read(session, job, f, bool(payload.feed_assignment))
+    upsert_printer_file(
+        session,
+        printer_id=printer_id,
+        file_id=f.id,  # type: ignore[arg-type]
+        remote_filename=remote_name,
+        size_bytes=receipt.size_bytes,
+        sha256=receipt.sha256,
+        matched_by="upload_history",
+        plate_index=plate_index,
+    )
+    return out
+
+
+def _job_read(
+    session: Session, job: PrintJob, f: File, with_feeds: bool
+) -> PrintJobRead:
+    job_id = job.id
+    return PrintJobRead(
         feed_assignment=[
             FeedAssignmentRead.model_validate(row.model_dump())
             for row in feed_assignments.selections_for_jobs(
-                session, {job_id} if payload.feed_assignment else set()
+                session, {job_id} if with_feeds and job_id is not None else set()
             ).get(job_id, [])
         ],
         **job.model_dump(
@@ -271,17 +289,6 @@ async def send_to_printer(
             ),
         ),
     )
-    upsert_printer_file(
-        session,
-        printer_id=printer_id,
-        file_id=f.id,  # type: ignore[arg-type]
-        remote_filename=remote_name,
-        size_bytes=receipt.size_bytes,
-        sha256=receipt.sha256,
-        matched_by="upload_history",
-        plate_index=plate_index,
-    )
-    return out
 
 
 def _provider_action_code(exc: ProviderError) -> str:

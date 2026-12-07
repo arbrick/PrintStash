@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -110,6 +110,22 @@ class MachineControlClient(Protocol):
     async def tune(
         self, control: TuningControl, percent: float
     ) -> Mapping[str, Any]: ...
+
+
+@runtime_checkable
+class ToolMapClient(Protocol):
+    """A transport that can start a print with a logical-to-physical tool map."""
+
+    async def start_with_tool_map(
+        self,
+        remote_filename: str,
+        tool_map: Sequence[int],
+        *,
+        filament_types: Sequence[str | None] | None = None,
+        still_wanted: Callable[[], Awaitable[bool]] | None = None,
+    ) -> dict[str, Any]: ...
+
+    async def reset_tool_map(self) -> None: ...
 
 
 class ProviderFactory(Protocol):

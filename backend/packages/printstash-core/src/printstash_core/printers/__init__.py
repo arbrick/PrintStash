@@ -16,6 +16,7 @@ from .contracts import (
     PrintHistoryClient,
     ProviderFactory,
     SnapshotCallback,
+    ToolMapClient,
 )
 from .history import HistoryPage, ProviderRun, RunOutcome, RunSpools
 from .models import (
@@ -37,9 +38,11 @@ from .models import (
     ProviderId,
     PrusaLinkConfig,
     TemperatureSnapshot,
+    ToolMapSequenceError,
     ToolSnapshot,
     TuningControl,
 )
+from .readiness import printer_status_ready
 from .registry import ProviderRegistry
 
 __all__ = [
@@ -78,7 +81,10 @@ __all__ = [
     "SetupOption",
     "SnapshotCallback",
     "TemperatureSnapshot",
+    "ToolMapClient",
+    "ToolMapSequenceError",
     "ToolSnapshot",
     "TuningControl",
     "catalog_document",
+    "printer_status_ready",
 ]

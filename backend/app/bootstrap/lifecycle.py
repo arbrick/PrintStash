@@ -465,6 +465,7 @@ async def lifespan(app: FastAPI):
     app.state.printer_provider_registry = printer_provider_registry
     provider_builder = partial(get_provider_client, registry=printer_provider_registry)
     from app.modules.printing.jobs import bind_provider_builder
+    from app.modules.printing.tool_maps import run_tool_map_recovery
     from app.runtime.realtime import build_event_bus
 
     bind_provider_builder(provider_builder)
@@ -484,6 +485,9 @@ async def lifespan(app: FastAPI):
     await asyncio.to_thread(_start_work, prepared, publisher=bus)
     warmup = start_model_warmup()
     await hub.start_all()
+    tool_map_recovery = asyncio.create_task(
+        run_tool_map_recovery(provider_builder), name="tool-map-recovery"
+    )
     # Real-time folder watching is best-effort: never let it block startup.
     try:
         await watcher.start_all()
@@ -499,6 +503,8 @@ async def lifespan(app: FastAPI):
 
     restore_search(previous_search)
     bind_materializer(None)
+    tool_map_recovery.cancel()
+    await asyncio.gather(tool_map_recovery, return_exceptions=True)
     logger.info("shutting down printer hub")
     await watcher.stop_all()
     await hub.stop_all()

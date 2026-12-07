@@ -50,6 +50,13 @@ const EXPECTED_SETUP_CATALOG: readonly SetupCatalogRow[] = [
     "elegoo_neptune4",
     "Elegoo Neptune 4 / Moonraker",
   ],
+  [
+    "snapmaker_u1",
+    "Snapmaker U1 (beta)",
+    "moonraker",
+    "snapmaker_u1",
+    "Snapmaker U1 / Moonraker",
+  ],
   ["prusalink", "PrusaLink (beta)", "prusalink", null, "PrusaLink"],
   ["octoprint", "OctoPrint (beta)", "octoprint", null, "OctoPrint"],
   [

@@ -19,6 +19,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from printstash_core.printers import ProviderError
 from sqlalchemy import event
 from sqlmodel import Session
 
@@ -26,6 +27,7 @@ from app.db.models import (
     PrinterStatus,
 )
 from app.db.transactions import begin_write
+from app.modules.printing import printer_address
 from tests.factories import build_printer, build_printer_profile
 
 
@@ -546,3 +548,45 @@ class TestPrinterCostProfile:
         assert response.status_code == 204, response.text
         db_session.refresh(printer)
         assert printer.cost_profile_id is None
+
+
+class TestSnapmakerU1Registration:
+    @pytest.fixture
+    def probe(self, monkeypatch: pytest.MonkeyPatch) -> dict[str, bool]:
+        state = {"reachable": True}
+
+        async def resolve(value: str) -> str:
+            if not state["reachable"]:
+                raise ProviderError("printer_unreachable", code="printer_unreachable")
+            return "http://u1.lan:7125"
+
+        monkeypatch.setattr(printer_address, "resolve_snapmaker_u1_url", resolve)
+        return state
+
+    def _create(self, client, auth_headers):
+        return client.post(
+            "/api/v1/printers",
+            headers=auth_headers,
+            json={
+                "name": "U1",
+                "provider": "moonraker",
+                "provider_variant": "snapmaker_u1",
+                "moonraker_url": "u1.lan",
+            },
+        )
+
+    def test_stores_what_the_probe_found(self, client, auth_headers, probe) -> None:
+        response = self._create(client, auth_headers)
+
+        assert response.status_code == 201, response.text
+        body = response.json()
+        assert body["moonraker_url"] == "http://u1.lan:7125"
+        assert body["detected_model"] == "Snapmaker U1"
+
+    def test_rejects_an_unreachable_u1(self, client, auth_headers, probe) -> None:
+        probe["reachable"] = False
+
+        response = self._create(client, auth_headers)
+
+        assert response.status_code == 502
+        assert response.json()["detail"] == "printer_unreachable"

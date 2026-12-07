@@ -1,12 +1,16 @@
 """Dispatch enforces actor authority before touching a provider outside HTTP."""
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
+from printstash_core.printers import ToolMapSequenceError
+from printstash_core.printers.moonraker import MOONRAKER_CAPABILITIES
 from sqlmodel import select
 
 from app.core.errors import ErrorKind, OperationError
-from app.db.models import PrintJob
+from app.db.models import PrintJob, PrintJobState
+from app.modules.printing import dispatch
 from app.modules.printing.dispatch import send_to_printer
 from app.schemas.printers import SendToPrinter
 
@@ -92,3 +96,32 @@ class TestSlicedDispatch:
         )
         assert response.status_code == 400, response.text
         assert response.json()["detail"] == "plate_not_supported"
+
+
+class TestCancelledMappedSend:
+    def test_leaves_the_job_as_the_operator_left_it(
+        self, db_session, make_user, make_printer, stored, monkeypatch
+    ):
+        artifact = stored("part.gcode", b"G28\n")
+        printer = make_printer()
+
+        async def cancelled(*_args, **_kwargs):
+            raise ToolMapSequenceError(code="job_not_uploading")
+
+        monkeypatch.setattr(dispatch, "transfer_artifact", cancelled)
+
+        result = asyncio.run(
+            send_to_printer(
+                printer.id,
+                SendToPrinter(file_id=artifact.id, start_print=False),
+                make_user(superuser=True),
+                db_session,
+                provider_builder=lambda _p: SimpleNamespace(
+                    capabilities=MOONRAKER_CAPABILITIES
+                ),
+                backend_provider=lambda: SimpleNamespace(exists=lambda _key: True),
+            )
+        )
+
+        assert result.error is None
+        assert result.state == PrintJobState.UPLOADING

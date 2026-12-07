@@ -32,6 +32,7 @@ export type PrinterProvider =
 export type PrinterVariant =
   | "generic"
   | "elegoo_neptune4"
+  | "snapmaker_u1"
   | "elegoo_centauri_carbon"
   | "elegoo_centauri_carbon_2";
 export type PrusaLinkAuthMode = "digest" | "api_key";

@@ -40,6 +40,15 @@ class MoonrakerError(RuntimeError):
     """Raised when a Moonraker request fails."""
 
 
+class MoonrakerHTTPError(MoonrakerError):
+    """Moonraker answered with a non-2xx status."""
+
+    def __init__(self, message: str, *, status: int, body_excerpt: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.body_excerpt = body_excerpt
+
+
 SUBSCRIPTIONS: dict[str, list[str] | None] = {
     "print_stats": [
         "state",
@@ -126,6 +135,7 @@ class MoonrakerClient:
     """Client for the Moonraker wire API using a typed core configuration."""
 
     capabilities = MOONRAKER_CAPABILITIES
+    subscription_objects = SUBSCRIPTIONS
 
     def __init__(
         self,
@@ -173,8 +183,10 @@ class MoonrakerClient:
         except httpx.HTTPError as exc:
             raise MoonrakerError(f"transport error: {exc}") from exc
         if not 200 <= response.status_code < 300:
-            raise MoonrakerError(
-                f"moonraker {response.status_code}: {response.text[:200]}"
+            raise MoonrakerHTTPError(
+                f"moonraker {response.status_code}: {response.text[:200]}",
+                status=response.status_code,
+                body_excerpt=response.text[:200],
             )
         try:
             payload: object = response.json()
@@ -274,6 +286,9 @@ class MoonrakerClient:
             }
         ]
 
+    def _active_spool_update(self, spool_id: object) -> dict[str, Any] | None:
+        return {"material_slots": self._spoolman_material_slots(spool_id)}
+
     async def query_snapshot(self) -> PrinterSnapshot:
         return PrinterSnapshot.from_legacy_payload(await self.query_status())
 
@@ -323,8 +338,10 @@ class MoonrakerClient:
             except httpx.HTTPError as exc:
                 raise MoonrakerError(f"upload transport error: {exc}") from exc
         if not 200 <= response.status_code < 300:
-            raise MoonrakerError(
-                f"upload failed {response.status_code}: {response.text[:200]}"
+            raise MoonrakerHTTPError(
+                f"upload failed {response.status_code}: {response.text[:200]}",
+                status=response.status_code,
+                body_excerpt=response.text[:200],
             )
         return cast(dict[str, Any], response.json())
 
@@ -636,7 +653,7 @@ class MoonrakerClient:
                     subscribe_payload = {
                         "jsonrpc": "2.0",
                         "method": "printer.objects.subscribe",
-                        "params": {"objects": SUBSCRIPTIONS},
+                        "params": {"objects": self.subscription_objects},
                         "id": request_id,
                     }
                     await websocket.send(json.dumps(subscribe_payload))
@@ -708,13 +725,9 @@ class MoonrakerClient:
                                 if isinstance(params, list) and params
                                 else None
                             )
-                            await on_status(
-                                {
-                                    "material_slots": self._spoolman_material_slots(
-                                        spool_id
-                                    )
-                                }
-                            )
+                            update = self._active_spool_update(spool_id)
+                            if update is not None:
+                                await on_status(update)
                             continue
             except (WebSocketException, OSError) as exc:
                 if not reconnect:
@@ -879,7 +892,14 @@ class MoonrakerFactory:
             raise ProviderError(
                 "provider_config_mismatch", code="provider_config_mismatch"
             )
-        return MoonrakerClient(
+        from .snapmaker_u1 import SNAPMAKER_U1_VARIANT, SnapmakerU1Client
+
+        client_type = (
+            SnapmakerU1Client
+            if config.variant == SNAPMAKER_U1_VARIANT
+            else MoonrakerClient
+        )
+        return client_type(
             config,
             timeout=self._timeout,
             http_client_factory=self._http_client_factory,

@@ -165,6 +165,12 @@ class TestSettings:
         monkeypatch.setenv("VAULT_MAX_ARCHIVE_COMPRESSION_RATIO", "50")
 
         assert FrozenSettings(_env_file=None).max_archive_compression_ratio == 50
+    def test_the_u1_map_reset_is_an_environment_opt_out(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert FrozenSettings(_env_file=None).u1_reset_map_after_print is True
+        monkeypatch.setenv("VAULT_U1_RESET_MAP_AFTER_PRINT", "false")
+        assert FrozenSettings(_env_file=None).u1_reset_map_after_print is False
 
     def test_archive_entry_limit_cannot_exceed_total_limit(self) -> None:
         with pytest.raises(ValidationError, match="max_archive_entry_mb"):

@@ -314,6 +314,8 @@ class Settings(BaseSettings):
     # Best-effort archive ceiling for files recovered from a Bambu printer's
     # short-lived FTPS cache. Zero disables automatic external-job capture.
     bambu_external_capture_max_mb: int = Field(default=256, ge=0)
+    # Snapmaker U1 only: write the identity tool map after a tool-mapped print.
+    u1_reset_map_after_print: bool = True
     # On-demand 3MF embedded toolpath preview limits. The service reads at
     # most cap+1 bytes and rejects high-compression-ratio members before read.
     three_mf_preview_max_uncompressed_mb: int = Field(default=32, gt=0)

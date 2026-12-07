@@ -217,6 +217,13 @@ SETUP_OPTIONS: tuple[SetupOption, ...] = (
         description="Neptune 4, Pro, Plus, or Max using its Moonraker service.",
     ),
     SetupOption(
+        kind="snapmaker_u1",
+        provider_id=ProviderId.MOONRAKER,
+        variant="snapmaker_u1",
+        label="Snapmaker U1 (beta)",
+        description="Snapmaker U1 using its Moonraker service, usually on port 80.",
+    ),
+    SetupOption(
         kind="prusalink",
         provider_id=ProviderId.PRUSALINK,
         label="PrusaLink (beta)",

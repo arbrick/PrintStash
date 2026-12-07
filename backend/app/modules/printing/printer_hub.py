@@ -21,8 +21,12 @@ from pathlib import Path
 from typing import Any, Callable, Dict
 from urllib.parse import unquote, urlparse
 
-from printstash_core.printers import ArtifactCaptureClient
-from sqlmodel import Session, select
+from printstash_core.printers import (
+    ArtifactCaptureClient,
+    ToolMapClient,
+    printer_status_ready,
+)
+from sqlmodel import Session, col, select
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -57,6 +61,7 @@ from app.modules.printing import (
     history_sync,
     print_results,
     production_costing,
+    tool_maps,
 )
 from app.modules.printing import filament as filament_svc
 from app.modules.printing.printer_provider import (
@@ -362,6 +367,8 @@ class PrinterHub:
         # the PrintJob lookup query and go straight to a PK get(). Falls back
         # to the query whenever the cache misses or the cached row is stale.
         self._active_job_cache: Dict[int, tuple[str, int]] = {}
+        # printer_id -> filename seen printing, until its tool map is dealt with
+        self._tool_map_prints: Dict[int, tuple[str, bool]] = {}
         # printer_id -> (consecutive failures, retry-after monotonic timestamp)
         self._job_sync_breakers: Dict[int, tuple[int, float]] = {}
         # Status callbacks may arrive concurrently from MQTT/HTTP worker
@@ -621,12 +628,65 @@ class PrinterHub:
                     )
                 )
 
+        if client is not None and isinstance(client, ToolMapClient):
+            await self._reset_tool_map_after_print(
+                printer_id, ms_state, filename, snap, client
+            )
+
         # Stream the observations in this frame. The full cache is for new
         # subscribers, so an unrelated delta cannot replay an old sensor value.
         await self._broadcast(
             printer_id,
             {"type": "update", "printer_id": printer_id, "data": changes},
         )
+
+    async def _reset_tool_map_after_print(
+        self,
+        printer_id: int,
+        ms_state: str,
+        filename: str | None,
+        snapshot: Dict[str, Any],
+        client: ToolMapClient,
+    ) -> None:
+        if ms_state in ("printing", "paused"):
+            if filename:
+                self._tool_map_prints[printer_id] = (filename, False)
+            return
+        tracked = self._tool_map_prints.get(printer_id)
+        if tracked is None or ms_state not in (
+            "complete",
+            "cancelled",
+            "error",
+            "standby",
+        ):
+            return
+        name, mapped = tracked
+        if not settings.u1_reset_map_after_print or not (
+            mapped
+            or await asyncio.to_thread(self._printed_with_tool_map, printer_id, name)
+        ):
+            self._tool_map_prints.pop(printer_id, None)
+            return
+        if not printer_status_ready(client, {"result": {"status": snapshot}}):
+            self._tool_map_prints[printer_id] = (name, True)
+            return
+        self._tool_map_prints.pop(printer_id, None)
+        await client.reset_tool_map()
+
+    def _printed_with_tool_map(self, printer_id: int, filename: str) -> bool:
+        with self._session_factory.session() as session:
+            job = session.exec(
+                select(PrintJob)
+                .where(
+                    PrintJob.printer_id == printer_id,
+                    PrintJob.remote_filename == filename,
+                    PrintJob.source == "vault",
+                    live(PrintJob),
+                )
+                .order_by(col(PrintJob.id).desc())
+                .limit(1)
+            ).first()
+            return job is not None and tool_maps.job_tool_map(job) is not None
 
     def _spoolman_config(self) -> tuple[str, str | None] | None:
         with self._session_factory.session() as session:
