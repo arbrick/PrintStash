@@ -11,6 +11,12 @@ for published builds. Anything marked beta here remains beta.
 ## Printer Providers
 
 - Moonraker/Klipper is the primary supported provider.
+- Snapmaker U1 support is beta and untested on hardware: the object keys and
+  tool-map G-code are taken from third-party clients.
+- The U1 tool-map sequence is locked only within one PrintStash process. Fluidd,
+  Mainsail, the touchscreen, another application or a second PrintStash process
+  can start a print or change the map between the final check and the start, or
+  change the map after it was verified, which PrintStash cannot detect.
 - Printer Status shows up to five minutes of heater readings. Moonraker
   history depends on its controller cache, which uses nominal sample timing.
   The Bambu graph starts fresh on reload. Bambu heater and fan fields vary

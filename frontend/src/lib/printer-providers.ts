@@ -118,6 +118,7 @@ export function providerLabel(printer: Pick<PrinterRead, "provider" | "provider_
   if (printer.provider_variant === "elegoo_centauri_carbon_2") return "Elegoo Centauri Carbon 2";
   if (printer.provider_variant === "elegoo_centauri_carbon") return "Elegoo Centauri Carbon";
   if (printer.provider_variant === "elegoo_neptune4") return "Elegoo Neptune 4 / Moonraker";
+  if (printer.provider_variant === "snapmaker_u1") return "Snapmaker U1 / Moonraker";
   return "Moonraker";
 }
 

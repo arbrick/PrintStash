@@ -124,6 +124,7 @@ class PrinterCreate(BaseModel):
         Literal[
             "generic",
             "elegoo_neptune4",
+            "snapmaker_u1",
             "elegoo_centauri_carbon",
             "elegoo_centauri_carbon_2",
         ]
@@ -202,6 +203,7 @@ class PrinterUpdate(BaseModel):
         Literal[
             "generic",
             "elegoo_neptune4",
+            "snapmaker_u1",
             "elegoo_centauri_carbon",
             "elegoo_centauri_carbon_2",
         ]

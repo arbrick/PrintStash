@@ -1241,6 +1241,10 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
   const submittingRef = useRef(false);
   const [err, setErr] = useState<string | null>(null);
   const validation = useFormValidation();
+  const moonrakerSetup =
+    setupKind === "moonraker" ||
+    setupKind === "elegoo_neptune4" ||
+    setupKind === "snapmaker_u1";
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -1257,7 +1261,7 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
         ...setupProviderFields(setupKind),
         notes: notes || undefined,
       };
-      if (setupKind === "moonraker" || setupKind === "elegoo_neptune4") {
+      if (moonrakerSetup) {
         payload.moonraker_url = url.trim();
         payload.api_key = moonrakerKey || undefined;
       } else if (setupKind === "bambu_lan") {
@@ -1370,7 +1374,7 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
                       ? uiText("OctoPrint URL")
                       : setupKind === "moonraker"
                         ? uiText("Moonraker URL")
-                        : setupKind === "elegoo_neptune4"
+                        : setupKind === "elegoo_neptune4" || setupKind === "snapmaker_u1"
                           ? uiText("Printer URL")
                           : uiText("Printer host or IP")
                 }
@@ -1390,17 +1394,19 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
                       ? "http://192.168.1.50"
                       : setupKind === "moonraker" || setupKind === "elegoo_neptune4"
                         ? "http://192.168.1.50:7125"
+                        : setupKind === "snapmaker_u1"
+                          ? "http://192.168.1.50"
                         : "192.168.1.50"
                   }
                   required
                 />
               </FormField>
-              {(setupKind === "moonraker" || setupKind === "elegoo_neptune4") && (
+              {moonrakerSetup && (
                 <FormField
                   htmlFor="moonraker-api-key"
                   label={
                     <>
-                      {setupKind === "elegoo_neptune4"
+                      {setupKind === "elegoo_neptune4" || setupKind === "snapmaker_u1"
                         ? uiText("API key")
                         : uiText("Moonraker API key")}{" "}
                       <span className="font-normal normal-case tracking-normal opacity-60">

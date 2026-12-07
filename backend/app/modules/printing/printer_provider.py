@@ -14,8 +14,10 @@ from typing import (
     Awaitable,
     Callable,
     Literal,
+    Mapping,
     Optional,
     Protocol,
+    Sequence,
     cast,
     runtime_checkable,
 )
@@ -36,6 +38,10 @@ from printstash_core.printers import (
     TuningControl,
 )
 from printstash_core.printers.catalog import PROVIDER_DEFINITIONS
+from printstash_core.printers.snapmaker_u1 import (
+    SNAPMAKER_U1_CAPABILITIES,
+    SNAPMAKER_U1_VARIANT,
+)
 
 from app.db.models import Printer, PrinterProvider
 from app.modules.printing.bambu_adapter import BambuLanProvider
@@ -43,7 +49,11 @@ from app.modules.printing.elegoo_centauri import (
     ElegooCentauriClient,
     ElegooCentauriError,
 )
-from app.modules.printing.moonraker import MoonrakerClient, MoonrakerError
+from app.modules.printing.moonraker import (
+    MoonrakerClient,
+    MoonrakerError,
+    SnapmakerU1MoonrakerClient,
+)
 from app.modules.printing.octoprint import OctoPrintClient, OctoPrintError
 from app.modules.printing.prusalink import PrusaLinkClient, PrusaLinkError
 
@@ -293,8 +303,12 @@ class MoonrakerProvider(DelegatingProvider):
         "delete_file": "delete_gcode_file",
     }
 
-    def __init__(self, base_url: str, api_key: str | None = None) -> None:
-        super().__init__(MoonrakerClient(base_url, api_key))
+    client_type: type[MoonrakerClient] = MoonrakerClient
+
+    def __init__(
+        self, base_url: str, api_key: str | None = None, variant: str | None = None
+    ) -> None:
+        super().__init__(self.client_type(base_url, api_key, variant=variant))
 
     async def server_info(self) -> dict[str, Any]:
         return await self._call("server_info")
@@ -309,7 +323,8 @@ class MoonrakerProvider(DelegatingProvider):
 
     @classmethod
     def from_config(cls, config: MoonrakerConfig) -> MoonrakerProvider:
-        return cls(config.base_url, config.api_key)
+        adapter = SnapmakerU1Provider if config.variant == SNAPMAKER_U1_VARIANT else cls
+        return adapter(config.base_url, config.api_key, config.variant)
 
     @classmethod
     def build(cls, printer: Printer) -> MoonrakerProvider:
@@ -363,6 +378,36 @@ class MoonrakerProvider(DelegatingProvider):
     ) -> dict[str, Any]:
         self._check("run_gcode")
         return await self._call(method, *args)
+
+
+class SnapmakerU1Provider(MoonrakerProvider):
+    """The U1 variant; the only Moonraker adapter that is a ``ToolMapClient``."""
+
+    capabilities = SNAPMAKER_U1_CAPABILITIES
+    client_type = SnapmakerU1MoonrakerClient
+
+    def status_ready(self, status: Mapping[str, Any]) -> bool:
+        return self.client.status_ready(status)
+
+    async def start_with_tool_map(
+        self,
+        remote_filename: str,
+        tool_map: Sequence[int],
+        *,
+        filament_types: Sequence[str | None] | None = None,
+        still_wanted: Callable[[], Awaitable[bool]] | None = None,
+    ) -> dict[str, Any]:
+        self._check("start")
+        return await self._call(
+            "start_with_tool_map",
+            remote_filename,
+            tool_map,
+            filament_types=filament_types,
+            still_wanted=still_wanted,
+        )
+
+    async def reset_tool_map(self) -> None:
+        await self.client.reset_tool_map()
 
 
 register(BambuLanProvider)
@@ -512,6 +557,7 @@ _BAMBU_SERIAL_MODEL_PREFIXES: dict[str, str] = {
 
 _PROVIDER_VARIANT_MODEL_NAMES: dict[str, str] = {
     "elegoo_neptune4": "Elegoo Neptune 4 family",
+    "snapmaker_u1": "Snapmaker U1",
     "elegoo_centauri_carbon": "Elegoo Centauri Carbon",
     "elegoo_centauri_carbon_2": "Elegoo Centauri Carbon 2",
 }

@@ -9,9 +9,11 @@ in every test; no lookup leaves the process.
 
 from __future__ import annotations
 
+import asyncio
 import socket
 from typing import Any
 
+import httpx
 import pytest
 from printstash_core.printers import ProviderError
 
@@ -21,6 +23,7 @@ from app.modules.printing.printer_address import (
     AddressFailure,
     check_printer_address,
     printer_hostname,
+    resolve_snapmaker_u1_url,
 )
 from tests.factories import printer_config
 
@@ -148,3 +151,62 @@ class TestCheckPrinterAddress:
 
         assert raised.value.code == AddressFailure.HOST_UNRESOLVED.value
         assert raised.value.detail == "voron.lan"
+
+
+class TestSnapmakerU1Url:
+    @pytest.fixture
+    def moonraker(self, monkeypatch: pytest.MonkeyPatch):
+        """Answer ``/server/info`` only at the listed bases; record every probe."""
+
+        probed: list[str] = []
+        answering: dict[str, httpx.Response] = {}
+
+        class Client:
+            async def request(self, _method: str, url: str, **kwargs: Any):
+                assert kwargs["follow_redirects"] is False
+                base = url.removesuffix("/server/info")
+                probed.append(base)
+                if base not in answering:
+                    raise httpx.ConnectError("refused")
+                return answering[base]
+
+        monkeypatch.setattr(printer_address, "get_http_client", Client)
+        return probed, answering
+
+    @pytest.mark.parametrize("answers_at", ["http://u1.lan", "http://u1.lan:7125"])
+    def test_stores_the_first_port_that_answers(
+        self, moonraker, answers_at: str
+    ) -> None:
+        _probed, answering = moonraker
+        answering[answers_at] = httpx.Response(
+            200, json={"result": {"klippy_state": "ready"}}
+        )
+
+        assert asyncio.run(resolve_snapmaker_u1_url("u1.lan")) == answers_at
+
+    @pytest.mark.parametrize(
+        ("value", "stored"),
+        [
+            ("u1.lan:9000", "http://u1.lan:9000"),
+            ("http://u1.lan:80/", "http://u1.lan:80"),
+            ("https://u1.lan", "https://u1.lan"),
+        ],
+    )
+    def test_never_overrides_an_explicit_port_or_https(
+        self, moonraker, value: str, stored: str
+    ) -> None:
+        probed, _answering = moonraker
+
+        assert asyncio.run(resolve_snapmaker_u1_url(value)) == stored
+        assert probed == []
+
+    def test_a_non_moonraker_answer_is_unreachable(self, moonraker) -> None:
+        probed, answering = moonraker
+        answering["http://u1.lan"] = httpx.Response(200, json={"result": {}})
+        answering["http://u1.lan:7125"] = httpx.Response(404)
+
+        with pytest.raises(ProviderError) as raised:
+            asyncio.run(resolve_snapmaker_u1_url("http://u1.lan"))
+
+        assert raised.value.code == "printer_unreachable"
+        assert probed == ["http://u1.lan", "http://u1.lan:7125"]
