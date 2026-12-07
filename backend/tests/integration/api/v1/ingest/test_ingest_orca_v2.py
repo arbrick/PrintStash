@@ -318,7 +318,7 @@ class TestIngestOrcaSubmission:
     def test_creates_one_revision_for_a_completed_repeat(
         self, client, db_session, auth_headers
     ) -> None:
-        completed_job(
+        first = completed_job(
             client,
             _post(client, auth_headers, _context(), submission_id=SUBMISSION),
         )
@@ -329,8 +329,8 @@ class TestIngestOrcaSubmission:
             "completed",
             True,
         )
-        gcode = select(File).where(File.file_type == FileType.GCODE)
-        assert len(db_session.exec(gcode).all()) == 1
+        revisions = select(File.id).where(File.model_id == first["model_id"])
+        assert db_session.exec(revisions).all() == [first["file_id"]]
 
     @pytest.mark.parametrize("state", [JobState.FAILED, JobState.CANCELLED])
     def test_releases_the_key_of_a_dead_job(
