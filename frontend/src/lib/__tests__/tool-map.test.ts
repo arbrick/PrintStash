@@ -74,7 +74,20 @@ describe("jobFilaments", () => {
 
 describe("toolSlots", () => {
   it("treats an unreported toolhead as empty", () => {
-    const reported = { ...loaded("PLA", null), slot_key: "tool2" } as MaterialSlotRead;
+    const reported: MaterialSlotRead = {
+      ...loaded("PLA", null),
+      slot_key: "tool2",
+      label: "Tool 3",
+      tool_key: "tool2",
+      source: "manual",
+      confidence: "operator_set",
+      material_brand: null,
+      spool_id: null,
+      spool_name: null,
+      spool_filament_id: null,
+      observed_at: null,
+      stale: false,
+    };
     expect(toolSlots([reported]).map((slot) => slot.state)).toEqual([
       "empty",
       "empty",
