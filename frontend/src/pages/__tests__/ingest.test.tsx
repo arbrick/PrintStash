@@ -82,7 +82,7 @@ describe("IngestPage", () => {
     expect(await screen.findByText("Saved to your library")).toBeInTheDocument();
   });
 
-  it("shows the revision and a link to its model when saving", async () => {
+  it("links the saved revision to its model", async () => {
     renderIngest({}, "?then=save");
 
     expect(await screen.findByText(/leg\.gcode · Rev 3/)).toBeInTheDocument();

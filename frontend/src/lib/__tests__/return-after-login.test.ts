@@ -1,3 +1,4 @@
+/* A login may restore only an ingest deep link, never an arbitrary or off-site address. */
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { rememberReturnPath, takeReturnPath } from "@/lib/return-after-login";
