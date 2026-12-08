@@ -21,6 +21,7 @@ from app.core.config import DEFAULT_JWT_SECRET, _overlay, ensure_dirs, settings
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import File, LibraryRevision, SystemConfig, User
+from app.modules.administration import pancake_config
 from app.modules.storage.storage_providers import (
     SFTPProviderConfig,
     StorageProviderConfig,
@@ -258,6 +259,7 @@ def _merge_config_overlay(config: SystemConfig) -> None:
     _set("oidc_redirect_uri", config.oidc_redirect_uri)
     if config.oidc_allow_insecure_http is not None:
         _overlay["oidc_allow_insecure_http"] = config.oidc_allow_insecure_http
+    pancake_config.publish(config)
 
 
 def apply_overlay(session: Session) -> None:

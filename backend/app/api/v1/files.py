@@ -43,7 +43,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.db.session import get_session
-from app.modules.administration import runtime_config
+from app.modules.administration import pancake_config, runtime_config
 from app.modules.derivatives.sliced_reads import meshless_archives
 from app.modules.identity import auth, rbac
 from app.modules.library import edit_preconditions
@@ -62,6 +62,7 @@ from app.modules.media.three_mf_preview import (
     read_embedded_gcode_path,
 )
 from app.modules.media.three_mf_profile import ProjectSlicer
+from app.modules.printing import pancake
 from app.modules.printing.production_costing import piece_costs
 from app.modules.storage.artifact_content import (
     ArtifactContentError,
@@ -79,6 +80,7 @@ from app.modules.storage.storage_backend.runtime import get_backend
 from app.schemas.editing import EditPrecondition
 from app.schemas.feed_assignments import PlateFilamentRead
 from app.schemas.jobs import DerivativeRead
+from app.schemas.pancake import OpenInPancakeRequest, OpenInPancakeResponse
 from app.schemas.plates import FilePlatesRead, GcodePlateIdentityRead, GcodePlatesRead
 from app.schemas.production_costing import (
     ArtifactCostingRead,
@@ -628,6 +630,58 @@ def slicer_download_url(
         _accessible_file(session, file_id, current_user),
         slicer,
         acknowledged_report,
+    )
+
+
+@router.post(
+    "/{file_id}/open-in-pancake",
+    summary="Hand a source model file to PancakeSlicer",
+)
+def open_in_pancake(
+    file_id: int,
+    body: OpenInPancakeRequest | None = None,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> OpenInPancakeResponse:
+    artifact = _accessible_file(session, file_id, current_user)
+    current = pancake_config.from_row(pancake_config.read(session)[1])
+    if current.url is None or current.token is None:
+        raise OperationError("pancake_not_configured", kind=ErrorKind.CONFLICT)
+    filename = artifact.original_filename
+    if not filename.lower().endswith(pancake.SOURCE_MODEL_SUFFIXES):
+        raise OperationError(
+            "pancake_file_type_unsupported", kind=ErrorKind.UNPROCESSABLE
+        )
+    body = body or OpenInPancakeRequest()
+    model = session.get(Model, artifact.model_id)
+    meta = pancake.handoff_meta(
+        model_id=artifact.model_id,
+        file_id=file_id,
+        model_name=model.name,
+        public_url=settings.public_url,
+        import_mode=body.import_mode or current.import_mode,
+        printer=current.printer if body.printer is None else body.printer or None,
+        new_project=body.new_project,
+        username=current_user.username,
+    )
+    content = resolve(artifact)
+    # No database connection is held while Pancake is probed and the file travels.
+    session.close()
+    token = current.token.get_secret_value()
+    error = pancake.probe(current.url, token).error
+    if error is not None:
+        raise pancake.failure(error)
+    try:
+        with content.materialize() as path:
+            handoff = pancake.create_handoff(
+                current.url, token, path=path, filename=filename, meta=meta
+            )
+    except (FileNotFoundError, ArtifactContentError) as exc:
+        raise HTTPException(status_code=410, detail="file_blob_missing") from exc
+    return OpenInPancakeResponse(
+        open_url=handoff.open_url,
+        handoff_id=handoff.id,
+        expires=handoff.expires,
     )
 
 

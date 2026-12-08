@@ -17,6 +17,7 @@ from sqlalchemy import (
 from sqlmodel import Field
 
 from app.core.telemetry_sampling import TelemetryInterval
+from app.core.config import PancakeImportMode
 from app.core.time import utcnow
 from app.db.encrypted import EncryptedText
 from app.db.enum_columns import EnumText, enum_check
@@ -48,6 +49,7 @@ class SystemConfig(SQLModel, table=True):
         enum_check("preview_look", PreviewLook),
         enum_check("model_thumbnail_supersample", ThumbnailSupersample),
         enum_check("analytics_telemetry_interval", TelemetryInterval),
+        enum_check("pancake_import_mode", PancakeImportMode),
     )
 
     id: Optional[int] = Field(default=1, primary_key=True)
@@ -68,6 +70,19 @@ class SystemConfig(SQLModel, table=True):
 
     notification_edit_version: int = Field(
         default=1, sa_column=Column(BigInteger, nullable=False, server_default="1")
+    )
+
+    # PancakeSlicer overrides; null falls back to VAULT_PANCAKE_*.
+    pancake_edit_version: int = Field(
+        default=1, sa_column=Column(BigInteger, nullable=False, server_default="1")
+    )
+    pancake_url: Optional[str] = Field(default=None, max_length=2048)
+    pancake_token: Optional[str] = Field(
+        default=None, sa_column=Column(EncryptedText(), nullable=True)
+    )
+    pancake_printer: Optional[str] = Field(default=None, max_length=255)
+    pancake_import_mode: Optional[PancakeImportMode] = Field(
+        default=None, sa_column=Column(EnumText(PancakeImportMode), nullable=True)
     )
 
     # Random installation identity used to bind managed filesystem roots to

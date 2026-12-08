@@ -46,6 +46,7 @@ _REDACTED_FIELDS = {
     "token_hash",
     "jwt_secret",
     "spoolman_api_key",
+    "pancake_token",
     "makerworld_token",
     "s3_secret_key",
     "s3_access_key",
