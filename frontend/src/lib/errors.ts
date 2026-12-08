@@ -136,6 +136,13 @@ const ERROR_MESSAGES = {
   printer_not_found: "This printer no longer exists.",
   printer_offline: "The printer is offline.",
   printer_not_ready: "The printer is not ready. Check its live status.",
+  printer_slot_mismatch:
+    "A mapped toolhead is empty or holds a different material. Check the loaded filament and the mapping.",
+  tool_map_invalid: "The toolhead mapping does not fit this file. Review it and try again.",
+  tool_map_unsupported: "This printer does not support toolhead mapping.",
+  printer_map_rejected: "The printer rejected the toolhead mapping. The print was not started.",
+  printer_map_verify_failed:
+    "The printer did not apply the toolhead mapping. The print was not started.",
   printer_not_idle: "Wait until the printer is idle to use this control.",
   axis_not_homed: "Home this axis before moving it.",
   move_out_of_bounds: "The move would go outside the printer's travel limits.",

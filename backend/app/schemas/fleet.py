@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.db.models import CompatibilityPolicy, JobPriority, RoutingStrategy
-from app.schemas.printers import PrintJobRead
+from app.schemas.printers import TOOL_MAP_SCHEMA, PrintJobRead
 
 
 class QueueJobCreate(BaseModel):
@@ -22,10 +22,15 @@ class QueueJobCreate(BaseModel):
     priority: JobPriority = JobPriority.NORMAL
     target_group: Optional[str] = Field(default=None, max_length=128)
     compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE
+    tool_map: Any = Field(default=None, json_schema_extra=TOOL_MAP_SCHEMA)
 
     @model_validator(mode="after")
     def manual_requires_printer(self) -> "QueueJobCreate":
-        if self.strategy == RoutingStrategy.MANUAL and self.printer_id is None:
+        if (
+            self.strategy == RoutingStrategy.MANUAL
+            and self.printer_id is None
+            and self.tool_map is None  # answered as ``tool_map_invalid``
+        ):
             raise ValueError("printer_id_required")
         return self
 

@@ -7,15 +7,21 @@ from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass
 from datetime import timedelta
 
-from printstash_core.printers import ProviderError, ToolMapClient
+from printstash_core.printers import (
+    ProviderError,
+    ToolMapClient,
+    ToolMapSequenceError,
+)
 from printstash_core.printers.readiness import (
     IDLE_PRINT_STATES,
     print_state,
     status_object,
 )
+from printstash_core.printers.tool_map import validate_tool_map
 from sqlalchemy import update
 from sqlmodel import Session, col, select
 
+from app.core.errors import ErrorKind, OperationError
 from app.core.logging import get_logger
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
@@ -36,9 +42,7 @@ RECOVERY_INTERVAL_SECONDS = 600.0
 
 
 def job_tool_map(job: PrintJob) -> list[int] | None:
-    """The map stored with a job; jobs without the column have none."""
-
-    return getattr(job, "tool_map", None)
+    return job.tool_map
 
 
 def filament_types(session: Session, file_id: int) -> list[str | None] | None:
@@ -53,6 +57,26 @@ def filament_types(session: Session, file_id: int) -> list[str | None] | None:
         return None
     by_index = {row.tool_index: row.material_type for row in rows}
     return [by_index.get(index) for index in range(max(by_index) + 1)]
+
+
+def require_valid_shape(tool_map: object, filament_count: int | None = None) -> None:
+    try:
+        validate_tool_map(tool_map, filament_count=filament_count)
+    except ToolMapSequenceError as exc:
+        raise OperationError(exc.code, kind=ErrorKind.UNPROCESSABLE) from exc
+
+
+def require_valid_request(
+    session: Session, provider: object, tool_map: object, file_id: int
+) -> list[str | None] | None:
+    """API-time rules for a requested map; returns the G-code's filament types."""
+
+    require_valid_shape(tool_map)
+    if not isinstance(provider, ToolMapClient):
+        raise OperationError("tool_map_unsupported", kind=ErrorKind.CONFLICT)
+    wanted = filament_types(session, file_id)
+    require_valid_shape(tool_map, None if wanted is None else len(wanted))
+    return wanted
 
 
 def still_uploading(job_id: int) -> Callable[[], Awaitable[bool]]:
@@ -186,10 +210,16 @@ async def recover_tool_maps(
         await _recover(job, provider_builder)
 
 
-async def run_tool_map_recovery(provider_builder) -> None:
+async def _run_recovery(provider_builder) -> None:
     while True:
         try:
             await recover_tool_maps(provider_builder)
         except Exception:
             logger.exception("tool map recovery pass failed")
         await asyncio.sleep(RECOVERY_INTERVAL_SECONDS)
+
+
+def start_tool_map_recovery(provider_builder) -> asyncio.Task[None]:
+    return asyncio.create_task(
+        _run_recovery(provider_builder), name="tool-map-recovery"
+    )

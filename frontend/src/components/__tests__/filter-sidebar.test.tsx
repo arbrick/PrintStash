@@ -334,6 +334,10 @@ describe("FilterSidebar", () => {
       }
     }
 
+    // dnd-kit swallows document clicks for 50 ms after a drag; without this the
+    // next test in the file can lose its first click.
+    afterEach(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
+
     it("moves a set dropped on a folder", async () => {
       const view = renderSidebar({ multipartModels: [multipartSet()] });
       const source = await screen.findByRole("treeitem", { name: "Dragon figure" });

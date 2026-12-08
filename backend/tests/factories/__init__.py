@@ -149,6 +149,7 @@ from tests.factories.printers import (
     build_printer_maintenance_log,
     build_printer_maintenance_window,
     build_printer_tool,
+    newer_print_job_columns,
     print_job_config,
     printer_config,
 )
@@ -275,6 +276,7 @@ __all__ = [
     "build_notification_channel",
     "build_restore_marker",
     "build_print_job",
+    "newer_print_job_columns",
     "build_printer",
     "build_printer_file",
     "build_printer_tool",
