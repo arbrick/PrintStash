@@ -161,6 +161,19 @@ const ERROR_MESSAGES = {
   feed_state_unknown: "Current feed information is unavailable.",
   feed_mapping_unsupported: "Feed assignment is unavailable for this printer or AMS.",
   printer_not_ready: "The printer is not ready. Check its live status.",
+  // PancakeSlicer integration and the ingest page
+  pancake_not_configured:
+    "PancakeSlicer is not configured. An administrator can set it up in Settings.",
+  pancake_file_type_unsupported: "PancakeSlicer cannot open this file type.",
+  pancake_url_invalid: "Enter a full PancakeSlicer URL starting with http:// or https://.",
+  pancake_unreachable:
+    "PancakeSlicer could not be reached. Check the address and that it is running.",
+  pancake_auth_failed: "PancakeSlicer rejected the access token.",
+  pancake_timeout: "PancakeSlicer took too long to respond.",
+  pancake_handoffs_disabled: "Handoffs are turned off on this PancakeSlicer server.",
+  pancake_rejected: "PancakeSlicer did not accept the file.",
+  ingest_timeout:
+    "The file is still not in your library after 10 minutes. Check Background work and reload this page.",
   printer_not_idle: "Wait until the printer is idle to use this control.",
   axis_not_homed: "Home this axis before moving it.",
   move_out_of_bounds: "The move would go outside the printer's travel limits.",

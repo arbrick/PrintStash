@@ -299,6 +299,59 @@ describe("SlicerOpenButton project conversion", () => {
         expect.stringMatching(/\/slicer-url$/),
       ),
     );
+describe("PancakeSlicer entry", () => {
+  const STATUS = "GET /api/v1/integrations/pancake/status";
+  const OPEN = "POST /api/v1/files/20/open-in-pancake";
+  async function openMenu() {
+    await userEvent.setup().click(screen.getByRole("button", { name: "Open in slicer" }));
+  }
+  it("is absent while the integration is not configured", async () => {
+    const view = renderButton({ routes: { [STATUS]: json({ configured: false }) } });
+    await openMenu();
+    await waitFor(() => expect(view.requests()).toHaveLength(1));
+    expect(screen.queryByRole("menuitem", { name: "PancakeSlicer" })).toBeNull();
+  });
+  it("opens the link the server returns in a detached tab", async () => {
+    const open = vi.fn<typeof window.open>(() => null);
+    vi.stubGlobal("open", open);
+    renderButton({
+      routes: {
+        [STATUS]: json({ configured: true }),
+        [OPEN]: json({ open_url: "http://slicer.lan/?handoff=abc" }),
+      },
+    });
+    await openMenu();
+    await userEvent.setup().click(await screen.findByRole("menuitem", { name: "PancakeSlicer" }));
+    await waitFor(() =>
+      expect(open).toHaveBeenCalledWith("http://slicer.lan/?handoff=abc", "_blank", "noopener"),
+    );
+  });
+  it("never opens a link that is not a web address", async () => {
+    const open = vi.fn<typeof window.open>(() => null);
+    vi.stubGlobal("open", open);
+    renderButton({
+      routes: {
+        [STATUS]: json({ configured: true }),
+        [OPEN]: json({ open_url: "javascript:alert(1)" }),
+      },
+    });
+    await openMenu();
+    await userEvent.setup().click(await screen.findByRole("menuitem", { name: "PancakeSlicer" }));
+    expect(
+      await screen.findByText("PancakeSlicer returned a link that cannot be opened."),
+    ).toBeInTheDocument();
+    expect(open).not.toHaveBeenCalled();
+  });
+  it("explains a refused handoff", async () => {
+    renderButton({
+      routes: {
+        [STATUS]: json({ configured: true }),
+        [OPEN]: json({ detail: "pancake_unreachable" }, 502),
+      },
+    });
+    await openMenu();
+    await userEvent.setup().click(await screen.findByRole("menuitem", { name: "PancakeSlicer" }));
+    expect(await screen.findByText(/PancakeSlicer could not be reached/)).toBeInTheDocument();
   });
 });
 

@@ -20,6 +20,7 @@ import { PreviewActivityTracker } from "@/components/preview-activity-tracker";
 import { useAuth } from "@/lib/auth-context";
 import { useCameraCatalog, cameraAccessDenied } from "@/features/printers/cameras";
 import { usePrinters } from "@/lib/queries";
+import { rememberReturnPath } from "@/lib/return-after-login";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { Localized } from "@/components/ui/localized";
 import { DeferredDialog } from "@/components/deferred-dialog";
@@ -136,6 +137,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!chromeless && !loading && !user) {
+      rememberReturnPath(`${window.location.pathname}${window.location.search}`);
       router.replace("/login");
       return;
     }
