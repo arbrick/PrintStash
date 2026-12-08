@@ -15,6 +15,7 @@ export const SETTINGS_SECTION_LABELS = {
   notifications: "settings.notifications",
   sso: "settings.sso",
   spoolman: "settings.spoolman",
+  pancake: "settings.pancake",
   design: "settings.design",
   previews: "settings.previews",
   gpu: "settings.gpu",

@@ -138,6 +138,19 @@ const ERROR_MESSAGES = {
   printer_not_ready: "The printer is not ready. Check its live status.",
   printer_slot_mismatch:
     "A mapped toolhead is empty or holds a different material. Check the loaded filament and the mapping.",
+  // PancakeSlicer integration and the ingest page
+  pancake_not_configured:
+    "PancakeSlicer is not configured. An administrator can set it up in Settings.",
+  pancake_file_type_unsupported: "PancakeSlicer cannot open this file type.",
+  pancake_url_invalid: "Enter a full PancakeSlicer URL starting with http:// or https://.",
+  pancake_unreachable:
+    "PancakeSlicer could not be reached. Check the address and that it is running.",
+  pancake_auth_failed: "PancakeSlicer rejected the access token.",
+  pancake_timeout: "PancakeSlicer took too long to respond.",
+  pancake_handoffs_disabled: "Handoffs are turned off on this PancakeSlicer server.",
+  pancake_rejected: "PancakeSlicer did not accept the file.",
+  ingest_timeout:
+    "The file is still not in your library after 10 minutes. Check Background work and reload this page.",
   tool_map_invalid: "The toolhead mapping does not fit this file. Review it and try again.",
   tool_map_unsupported: "This printer does not support toolhead mapping.",
   printer_map_rejected: "The printer rejected the toolhead mapping. The print was not started.",
