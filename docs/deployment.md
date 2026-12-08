@@ -403,6 +403,21 @@ documents and dynamic client registration. An approved scope grants access only
 within the user's role and collection permissions. See
 [how to connect a client](mcp.md#connect-from-printstash).
 
+### PancakeSlicer
+
+Source models (`.stl`, `.3mf`, `.obj`, `.step`, `.stp`) can be handed to a
+PancakeSlicer server that has handoffs enabled. The integration is off until an
+address and a token are set, here or under **Settings → Integrations**, where a
+saved value overrides the variable.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `VAULT_PANCAKE_URL` | Empty | Address of PancakeSlicer as the API reaches it (`http://` or `https://`). The browser link comes from PancakeSlicer's own public URL. |
+| `VAULT_PANCAKE_TOKEN` | Empty | PancakeSlicer access token with the `slice` scope. It is never sent to a saved address on another origin. |
+| `VAULT_PANCAKE_PRINTER` | Empty | Printer preset to select in PancakeSlicer. |
+| `VAULT_PANCAKE_IMPORT_MODE` | `ask` | `ask`, `objects` (objects only) or `settings` (objects and project settings). |
+| `VAULT_PUBLIC_URL` | Empty | PrintStash's browser address; without it PancakeSlicer gets no link back to the Model. |
+
 ### Imports, capacity, and diagnostics
 
 | Variable | Default | Purpose |

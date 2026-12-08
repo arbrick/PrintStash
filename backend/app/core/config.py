@@ -80,6 +80,14 @@ class ProcessRole(StrEnum):
     WORKER = "worker"
 
 
+class PancakeImportMode(StrEnum):
+    """How PancakeSlicer imports a handed-off file."""
+
+    ASK = "ask"
+    OBJECTS = "objects"
+    SETTINGS = "settings"
+
+
 class Settings(BaseSettings):
     """Frozen env-only settings. Never mutated after import.
 
@@ -203,6 +211,17 @@ class Settings(BaseSettings):
     cors_origins: str = ""
     # Optional operator-supplied base URL for notification navigation links.
     public_url: str = ""
+
+    # PancakeSlicer integration. Off while the URL is empty.
+    pancake_url: str = ""
+    pancake_token: SecretStr = SecretStr("")
+    pancake_printer: str = ""
+    pancake_import_mode: PancakeImportMode = PancakeImportMode.ASK
+
+    @field_validator("pancake_import_mode", mode="before")
+    @classmethod
+    def _blank_pancake_import_mode(cls, value: Any) -> Any:
+        return PancakeImportMode.ASK if value == "" else value
 
     # Keep slow file commands and engine hints off the general request limiter.
     api_command_concurrency: int = Field(default=8, ge=1, le=128)

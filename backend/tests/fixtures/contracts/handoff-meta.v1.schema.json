@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://printstack.local/contracts/schemas/handoff-meta.v1.schema.json",
+  "title": "Pancake handoff meta v1",
+  "description": "The `meta` JSON part of POST /api/v1/handoffs (C1). Vendor-neutral: Pancake treats `source.app`, `return.destination` and `ref` as opaque labels and never branches on their values.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "source"],
+  "properties": {
+    "version": { "const": 1 },
+    "source": { "$ref": "#/$defs/source" },
+    "ref": { "$ref": "#/$defs/ref" },
+    "import": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": ["ask", "objects", "settings"],
+          "default": "ask",
+          "description": "ask = show the Import 3MF dialog; objects = import objects only; settings = objects and project settings."
+        },
+        "printer": { "type": "string", "minLength": 1, "maxLength": 255, "description": "Pancake printer preset name to select. Unknown names keep the current printer and show a notice." },
+        "process": { "type": "string", "minLength": 1, "maxLength": 255, "description": "Optional Pancake process preset name to select." },
+        "new_project": { "type": "boolean", "default": false, "description": "Start a new project before importing. Applies to the first 3MF file only; other files are added to that project." }
+      }
+    },
+    "return": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["destination"],
+      "properties": {
+        "destination": { "$ref": "#/$defs/slug", "description": "Id of a configured destination (C2) the finished slice should be sent to. Unknown ids are ignored by the browser." }
+      }
+    },
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "user_hint": { "type": "string", "maxLength": 200, "description": "Claimed by the calling app, unauthenticated: display only, never used for authorisation." }
+      }
+    },
+    "expires_in": { "type": "integer", "minimum": 60, "maximum": 86400, "default": 3600, "description": "Seconds the handoff may wait to be opened. Default ORCA_WEB_HANDOFF_TTL." }
+  },
+  "$defs": {
+    "slug": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["app"],
+      "properties": {
+        "app": { "$ref": "#/$defs/slug", "description": "Calling app id, shown in the banner." },
+        "label": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Human label for the banner. Longer labels are rejected (callers truncate to 200)." },
+        "url": { "type": "string", "pattern": "^https?://[^\\s]+$", "maxLength": 2048, "description": "Browser link back to the item in the calling app. Only http and https are accepted and rendered." }
+      }
+    },
+    "ref": {
+      "type": "object",
+      "maxProperties": 16,
+      "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,31}$" },
+      "additionalProperties": { "type": ["string", "integer", "boolean"], "maxLength": 256 },
+      "description": "Opaque, flat reference object. Pancake stores it, returns it on reads and forwards it unchanged to the destination; it never interprets a key. Nesting and null are rejected."
+    }
+  }
+}

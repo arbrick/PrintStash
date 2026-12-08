@@ -16,6 +16,7 @@ from sqlalchemy import (
 )
 from sqlmodel import Field
 
+from app.core.config import PancakeImportMode
 from app.core.time import utcnow
 from app.db.encrypted import EncryptedText
 from app.db.enum_columns import EnumText, enum_check
@@ -43,7 +44,10 @@ class SystemConfig(SQLModel, table=True):
     """
 
     __tablename__ = "system_config"
-    __table_args__ = (enum_check("preview_look", PreviewLook),)
+    __table_args__ = (
+        enum_check("preview_look", PreviewLook),
+        enum_check("pancake_import_mode", PancakeImportMode),
+    )
 
     id: Optional[int] = Field(default=1, primary_key=True)
     # Only the vault-config editing aggregate. Operational bookkeeping and
@@ -63,6 +67,19 @@ class SystemConfig(SQLModel, table=True):
 
     notification_edit_version: int = Field(
         default=1, sa_column=Column(BigInteger, nullable=False, server_default="1")
+    )
+
+    # PancakeSlicer overrides; null falls back to VAULT_PANCAKE_*.
+    pancake_edit_version: int = Field(
+        default=1, sa_column=Column(BigInteger, nullable=False, server_default="1")
+    )
+    pancake_url: Optional[str] = Field(default=None, max_length=2048)
+    pancake_token: Optional[str] = Field(
+        default=None, sa_column=Column(EncryptedText(), nullable=True)
+    )
+    pancake_printer: Optional[str] = Field(default=None, max_length=255)
+    pancake_import_mode: Optional[PancakeImportMode] = Field(
+        default=None, sa_column=Column(EnumText(PancakeImportMode), nullable=True)
     )
 
     # Random installation identity used to bind managed filesystem roots to
