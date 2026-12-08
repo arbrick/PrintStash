@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "source": { "app": "printstash", "label": "Bracket" },
+  "ref": { "model_id": 12, "file_id": 34 },
+  "import": { "mode": "ask", "new_project": false },
+  "return": { "destination": "printstash" },
+  "actor": { "user_hint": "alex" }
+}
