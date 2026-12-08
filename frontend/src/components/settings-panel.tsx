@@ -117,6 +117,7 @@ import {
   Folder,
   RefreshCw,
   ClipboardCheck,
+  Slice,
 } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
 import { FilamentSpool } from "@/components/ui/filament-spool";
@@ -151,6 +152,7 @@ import { MakerWorldConnectCard } from "@/components/makerworld-connect-card";
 import { ProviderConnectionsPanel } from "@/components/provider-connections-panel";
 import { NotificationsPanel } from "@/components/notifications-panel";
 import { SpoolmanConnectCard } from "@/components/spoolman-connect-card";
+import { PancakeConnectCard } from "@/components/pancake-connect-card";
 import { McpConnectionCard } from "@/components/mcp-connection-card";
 import { OidcSettingsCard } from "@/components/oidc-settings-card";
 import { AiSearchSettings } from "@/components/ai-search-settings";
@@ -259,6 +261,7 @@ const SETTINGS_SECTIONS: {
   { id: "notifications", labelKey: SETTINGS_SECTION_LABELS["notifications"], icon: Bell },
   { id: "sso", labelKey: SETTINGS_SECTION_LABELS["sso"], icon: ShieldCheck },
   { id: "spoolman", labelKey: SETTINGS_SECTION_LABELS["spoolman"], icon: FilamentSpool },
+  { id: "pancake", labelKey: SETTINGS_SECTION_LABELS["pancake"], icon: Slice },
   { id: "design", labelKey: SETTINGS_SECTION_LABELS["design"], icon: Palette },
   { id: "previews", labelKey: SETTINGS_SECTION_LABELS["previews"], icon: Images },
   { id: "gpu", labelKey: SETTINGS_SECTION_LABELS["gpu"], icon: Gpu },
@@ -271,7 +274,7 @@ const SETTINGS_GROUPS: { labelKey: MessageKey; ids: SettingsSection[] }[] = [
     ids: ["overview", "access", "storage", "backup", "remote-storage", "maintenance"],
   },
   { labelKey: "Library", ids: ["imports", "libraries", "previews", "ai-search", "pricing"] },
-  { labelKey: "Integrations", ids: ["spoolman", "notifications", "sso"] },
+  { labelKey: "Integrations", ids: ["spoolman", "pancake", "notifications", "sso"] },
   { labelKey: "This browser", ids: ["design", "gpu"] },
   { labelKey: "System", ids: ["work", "about"] },
 ];
@@ -291,6 +294,7 @@ const SETTINGS_SUBTITLES = {
   notifications: "settings.subtitle.notifications",
   sso: "settings.subtitle.sso",
   spoolman: "settings.subtitle.spoolman",
+  pancake: "settings.subtitle.pancake",
   design: "settings.subtitle.design",
   previews: "settings.subtitle.previews",
   gpu: "settings.subtitle.gpu",
@@ -5561,6 +5565,8 @@ export function SettingsPanel() {
                 />
               </div>
             )}
+
+            {activeSection === "pancake" && <PancakeConnectCard canEdit={!!user?.is_superuser} />}
 
             {activeSection === "design" && (
               <div className="settings-grouped">

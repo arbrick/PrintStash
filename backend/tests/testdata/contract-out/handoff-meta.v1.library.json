@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "source": {
+    "app": "printstash",
+    "label": "Bracket",
+    "url": "http://printstash.lan:3000/models/12"
+  },
+  "ref": { "model_id": 12, "file_id": 34 },
+  "import": { "mode": "objects", "new_project": false, "printer": "Snapmaker U1 (0.4 nozzle)" },
+  "return": { "destination": "printstash" },
+  "actor": { "user_hint": "alex" }
+}

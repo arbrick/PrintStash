@@ -26,6 +26,7 @@ from app.api.v1 import (
     multipart_models,
     notifications,
     outliner,
+    pancake,
     pricing_templates,
     printer_config_files,
     printer_inspection,
@@ -94,5 +95,6 @@ api_router.include_router(external_libraries.router)
 api_router.include_router(fleet.router)
 api_router.include_router(notifications.router)
 api_router.include_router(spoolman.router)
+api_router.include_router(pancake.router)
 api_router.include_router(share.router)
 api_router.include_router(share.admin_router)

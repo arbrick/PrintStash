@@ -19,6 +19,7 @@ import { useAuth } from "@/lib/auth-context";
 import { AuthFrame } from "@/components/auth-frame";
 import { authFieldInput, authFieldLabel } from "@/components/auth-field-classes";
 import { consumeSessionExpired } from "@/lib/auth";
+import { takeReturnPath } from "@/lib/return-after-login";
 import { oidcLoginUrl } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 
@@ -100,7 +101,7 @@ export default function LoginPage() {
     const controller = new AbortController();
     void refresh(controller.signal)
       .then(() => {
-        if (!controller.signal.aborted && !mcpRequest) router.replace("/");
+        if (!controller.signal.aborted && !mcpRequest) router.replace(takeReturnPath());
       })
       .catch(() => {
         if (!controller.signal.aborted) setSsoFailed(true);
@@ -133,7 +134,7 @@ export default function LoginPage() {
     setBusy(true);
     try {
       await login(username, password, remember_me, controller.signal);
-      if (!controller.signal.aborted && !mcpRequest) router.replace("/");
+      if (!controller.signal.aborted && !mcpRequest) router.replace(takeReturnPath());
     } catch (err) {
       if (controller.signal.aborted) return;
       if (err instanceof Error && err.message.includes("401")) {

@@ -4,11 +4,15 @@ import { Button } from "@/components/ui/button";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ExternalLink } from "lucide-react";
 
 import { useAuth } from "@/lib/auth-context";
 import { getSessionVersion } from "@/lib/session-transport";
+import { getPancakeStatus, openInPancake } from "@/lib/api/pancake";
+import { onAuthChange } from "@/lib/auth-store";
+import { userMessage } from "@/lib/errors";
 import { downloadAuthenticatedFile, getJson } from "@/lib/api/request";
 import { toast } from "@/lib/toast";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
@@ -24,6 +28,8 @@ type Slicer = {
 // via URL (other formats error with "unknown format"); OrcaSlicer is broad.
 // PrusaSlicer doesn't reliably open arbitrary self-hosted URLs yet
 // (prusa3d/PrusaSlicer#13752) but is kept listed as best-effort.
+const PANCAKE_NAME = "PancakeSlicer";
+const PANCAKE_TYPES = new Set(["stl", "3mf", "obj", "step", "stp"]);
 const ORCA_TYPES = new Set(["stl", "3mf", "obj", "step", "gcode"]);
 const SLICERS: Slicer[] = [
   { name: "OrcaSlicer", scheme: "orcaslicer", types: ORCA_TYPES },
@@ -37,6 +43,13 @@ function isMacOS() {
   // fall back to the user-agent string.
   const platform = navigator.platform ?? "";
   return /Mac/i.test(platform) || /Mac OS X/i.test(navigator.userAgent ?? "");
+}
+
+/** Pancake builds the link; only a web address may be opened. */
+function openWebLink(url: string): boolean {
+  if (!/^https?:\/\//.test(url)) return false;
+  window.open(url, "_blank", "noopener");
+  return true;
 }
 
 function slicerHref(scheme: string, fileUrl: string) {
@@ -78,6 +91,35 @@ export function SlicerOpenButton({
 
   const slicers = SLICERS.filter((s) => s.types.has(fileType));
   slicers.sort((a, b) => Number(b.scheme === preferred) - Number(a.scheme === preferred));
+
+  const sessionVersion = useSyncExternalStore(onAuthChange, getSessionVersion, getSessionVersion);
+  const pancakeStatus = useQuery({
+    queryKey: ["pancake", "status", sessionVersion],
+    queryFn: ({ signal }) => getPancakeStatus({ signal }),
+    enabled: open && !!user && PANCAKE_TYPES.has(fileType),
+    staleTime: 15_000,
+    retry: false,
+  });
+  const offersPancake = PANCAKE_TYPES.has(fileType) && pancakeStatus.data?.configured === true;
+
+  async function sendToPancake() {
+    setOpen(false);
+    const session = getSessionVersion();
+    try {
+      const { open_url } = await openInPancake(fileId);
+      if (getSessionVersion() !== session) return;
+      if (!openWebLink(open_url)) {
+        toast.error(uiText("PancakeSlicer returned a link that cannot be opened."));
+        return;
+      }
+      // A popup blocker is silent with `noopener`, so keep a second way in.
+      toast.successAction(uiText("Sent to PancakeSlicer."), uiText("Open"), () =>
+        openWebLink(open_url),
+      );
+    } catch (error) {
+      if (getSessionVersion() === session) toast.error(userMessage(error));
+    }
+  }
 
   async function download() {
     setOpen(false);
@@ -179,6 +221,16 @@ export function SlicerOpenButton({
           {scheme === preferred && <span className="sr-only">{uiText(" (preferred)")}</span>}
         </button>
       ))}
+      {offersPancake && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => void sendToPancake()}
+          className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-popover-hover focus-visible:bg-popover-hover outline-none transition-colors"
+        >
+          {PANCAKE_NAME}
+        </button>
+      )}
       <button
         type="button"
         role="menuitem"
