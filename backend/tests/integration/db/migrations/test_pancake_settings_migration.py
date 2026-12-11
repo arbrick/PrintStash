@@ -15,7 +15,7 @@ from alembic import command
 from app.db.migrate import _alembic_config
 from app.db.url import normalize_database_url
 
-PREVIOUS = "c085c65812ce"
+PREVIOUS = "607732bccdaa"
 REVISION = "81e0f55c3615"
 
 
