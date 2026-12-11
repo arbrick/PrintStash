@@ -18401,6 +18401,69 @@
         "title": "OAuthAuthorizeRead",
         "type": "object"
       },
+      "OpenInPancakeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "import_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PancakeImportMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "new_project": {
+            "default": false,
+            "title": "New Project",
+            "type": "boolean"
+          },
+          "printer": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer"
+          }
+        },
+        "title": "OpenInPancakeRequest",
+        "type": "object"
+      },
+      "OpenInPancakeResponse": {
+        "properties": {
+          "expires": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires"
+          },
+          "handoff_id": {
+            "title": "Handoff Id",
+            "type": "string"
+          },
+          "open_url": {
+            "title": "Open Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "open_url",
+          "handoff_id"
+        ],
+        "title": "OpenInPancakeResponse",
+        "type": "object"
+      },
       "Operation": {
         "enum": [
           "render",
@@ -19968,6 +20031,209 @@
           "panels"
         ],
         "title": "OverviewUpdate",
+        "type": "object"
+      },
+      "PancakeConfig": {
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "has_token": {
+            "title": "Has Token",
+            "type": "boolean"
+          },
+          "import_mode": {
+            "$ref": "#/components/schemas/PancakeImportMode"
+          },
+          "printer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer"
+          },
+          "reachable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reachable"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "configured",
+          "import_mode",
+          "has_token"
+        ],
+        "title": "PancakeConfig",
+        "type": "object"
+      },
+      "PancakeConfigUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "import_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PancakeImportMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "printer": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "title": "PancakeConfigUpdate",
+        "type": "object"
+      },
+      "PancakeImportMode": {
+        "description": "How PancakeSlicer imports a handed-off file.",
+        "enum": [
+          "ask",
+          "objects",
+          "settings"
+        ],
+        "title": "PancakeImportMode",
+        "type": "string"
+      },
+      "PancakeStatus": {
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "import_mode": {
+            "$ref": "#/components/schemas/PancakeImportMode"
+          },
+          "printer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer"
+          },
+          "reachable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reachable"
+          }
+        },
+        "required": [
+          "configured",
+          "import_mode"
+        ],
+        "title": "PancakeStatus",
         "type": "object"
       },
       "ParseSearchRequest": {
@@ -41049,6 +41315,70 @@
         ]
       }
     },
+    "/api/v1/files/{file_id}/open-in-pancake": {
+      "post": {
+        "operationId": "open_in_pancake_api_v1_files__file_id__open_in_pancake_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/OpenInPancakeRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenInPancakeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Hand a source model file to PancakeSlicer",
+        "tags": [
+          "files"
+        ]
+      }
+    },
     "/api/v1/files/{file_id}/plates": {
       "get": {
         "description": "Each plate's number, name, object count, preview and rectangle of the build, as Bambu Studio and its forks lay a project's plates out. The list is empty until the `plates` derivative is `ready`; `skipped` means the package is not a slicer project.",
@@ -44958,6 +45288,140 @@
         "summary": "Import selected files from a multi-file model page",
         "tags": [
           "ingest"
+        ]
+      }
+    },
+    "/api/v1/integrations/pancake": {
+      "get": {
+        "operationId": "get_pancake_config_api_v1_integrations_pancake_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PancakeConfig"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Get Pancake Config",
+        "tags": [
+          "pancake"
+        ]
+      },
+      "put": {
+        "operationId": "put_pancake_config_api_v1_integrations_pancake_put",
+        "parameters": [
+          {
+            "description": "Strong aggregate ETag from the detail response.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Strong aggregate ETag from the detail response.",
+              "title": "If-Match"
+            }
+          },
+          {
+            "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+            "in": "header",
+            "name": "X-PrintStash-Edit-Contract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+              "title": "X-Printstash-Edit-Contract"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PancakeConfigUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PancakeConfig"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Put Pancake Config",
+        "tags": [
+          "pancake"
+        ]
+      }
+    },
+    "/api/v1/integrations/pancake/status": {
+      "get": {
+        "operationId": "get_pancake_status_api_v1_integrations_pancake_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PancakeStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Get Pancake Status",
+        "tags": [
+          "pancake"
         ]
       }
     },

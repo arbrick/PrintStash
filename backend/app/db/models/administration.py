@@ -16,8 +16,8 @@ from sqlalchemy import (
 )
 from sqlmodel import Field
 
-from app.core.telemetry_sampling import TelemetryInterval
 from app.core.config import PancakeImportMode
+from app.core.telemetry_sampling import TelemetryInterval
 from app.core.time import utcnow
 from app.db.encrypted import EncryptedText
 from app.db.enum_columns import EnumText, enum_check

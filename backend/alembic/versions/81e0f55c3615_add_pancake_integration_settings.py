@@ -1,7 +1,7 @@
 """Add nullable PancakeSlicer integration overrides to system_config.
 
 Revision ID: 81e0f55c3615
-Revises: c085c65812ce
+Revises: 607732bccdaa
 Create Date: 2026-12-07 19:17:26.518940
 
 """
@@ -20,7 +20,7 @@ from app.db import (
 
 # revision identifiers, used by Alembic.
 revision: str = "81e0f55c3615"
-down_revision: Union[str, Sequence[str], None] = "c085c65812ce"
+down_revision: Union[str, Sequence[str], None] = "607732bccdaa"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
