@@ -135,7 +135,7 @@ class TestStatus:
             "filament_vendor": ["Snapmaker", "Snapmaker", "Snapmaker", "Generic"],
             "filament_color_rgba": ["F5F5F0FF", "1F2328FF", "C62D2DFF", "1C6FC6FF"],
             "filament_exist": [True, True, True, True],
-            "extruder_map_table": IDENTITY,
+            "extruder_map_table": [*IDENTITY, *([0] * 28)],
         }
 
     def test_reports_every_object_without_parameters(self, u1: U1) -> None:

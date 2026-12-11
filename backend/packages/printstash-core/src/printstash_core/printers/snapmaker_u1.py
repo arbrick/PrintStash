@@ -332,7 +332,8 @@ class SnapmakerU1Client(MoonrakerClient):
                 str(exc), code="printer_map_verify_failed"
             ) from exc
         table = status_object(response, "print_task_config").get("extruder_map_table")
-        if table != list(full):
+        # The firmware table has 32 entries (4 used here); compare only ours.
+        if not isinstance(table, list) or len(table) < len(full) or table[: len(full)] != list(full):
             raise ToolMapSequenceError(code="printer_map_verify_failed")
 
     async def _reset_unlocked(self) -> None:
