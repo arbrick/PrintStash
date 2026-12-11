@@ -338,7 +338,8 @@ class U1State(MockState):
                 "filament_vendor": self.filament_vendor.copy(),
                 "filament_color_rgba": self.filament_color.copy(),
                 "filament_exist": self.filament_exist.copy(),
-                "extruder_map_table": self.extruder_map.copy(),
+                # Real firmware reports 32 entries; only the first 4 are meaningful.
+                "extruder_map_table": [*self.extruder_map, *([0] * 28)],
             },
             "led cavity_led": {"color_data": [[0, 0, 0, self.light]]},
         }
