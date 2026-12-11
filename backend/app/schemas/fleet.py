@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.db.models import CompatibilityPolicy, JobPriority, RoutingStrategy
 from app.schemas.feed_assignments import FeedSelection
 from app.schemas.print_spools import SpoolPlanRequest
-from app.schemas.printers import PrintJobRead
+from app.schemas.printers import TOOL_MAP_SCHEMA, PrintJobRead
 
 
 class QueueJobCreate(SpoolPlanRequest):

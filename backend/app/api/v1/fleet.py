@@ -49,8 +49,8 @@ from app.modules.printing import (
 from app.modules.printing.jobs import wake_dispatch
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import reproducibility_payload
-from app.schemas.feed_assignments import FeedAssignmentRead
 from app.modules.printing.printer_provider import get_provider_client
+from app.schemas.feed_assignments import FeedAssignmentRead
 from app.schemas.fleet import (
     ActiveJobResolution,
     BatchCreate,
