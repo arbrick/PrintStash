@@ -171,6 +171,24 @@ class TestOpenInPancake:
 
         assert _meta(server)["import"] == {"mode": "objects", "new_project": True}
 
+    def test_carries_the_configured_print_profile_only_when_set(
+        self, client, auth_headers, stored, server, monkeypatch
+    ) -> None:
+        _, _, build = stored
+        file = build()
+        _open(client, auth_headers, file.id)
+        assert "process" not in _meta(server)["import"]
+
+        monkeypatch.setattr(settings.frozen, "pancake_process", "0.20mm Standard")
+        _open(client, auth_headers, file.id)
+        assert _meta(server)["import"]["process"] == "0.20mm Standard"
+
+        _open(client, auth_headers, file.id, {"process": "Draft"})
+        assert _meta(server)["import"]["process"] == "Draft"
+
+        _open(client, auth_headers, file.id, {"process": ""})
+        assert "process" not in _meta(server)["import"]
+
     @pytest.mark.parametrize("filename", ["part.3MF", "part.obj", "part.step", "p.stp"])
     def test_accepts_every_importable_source_type(
         self, client, auth_headers, stored, server, filename

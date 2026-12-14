@@ -16757,6 +16757,18 @@
               }
             ],
             "title": "Printer"
+          },
+          "process": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Process"
           }
         },
         "title": "OpenInPancakeRequest",
@@ -18563,6 +18575,17 @@
             ],
             "title": "Printer"
           },
+          "process": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Process"
+          },
           "reachable": {
             "anyOf": [
               {
@@ -18618,6 +18641,18 @@
               }
             ],
             "title": "Printer"
+          },
+          "process": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Process"
           },
           "token": {
             "anyOf": [
@@ -18699,6 +18734,17 @@
               }
             ],
             "title": "Printer"
+          },
+          "process": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Process"
           },
           "reachable": {
             "anyOf": [

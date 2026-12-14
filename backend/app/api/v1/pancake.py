@@ -21,6 +21,7 @@ def _status(current: pancake_config.PancakeSettings) -> PancakeStatus:
     status = PancakeStatus(
         configured=current.configured,
         printer=current.printer,
+        process=current.process,
         import_mode=current.import_mode,
     )
     if current.url is not None and current.token is not None:
@@ -75,6 +76,7 @@ def put_pancake_config(
         url=body.url,
         token=None if body.token == _SECRET_MASK else body.token,
         printer=body.printer,
+        process=body.process,
         import_mode=body.import_mode,
     )
     session.add(config)

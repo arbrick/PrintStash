@@ -10,6 +10,7 @@ from app.core.config import PancakeImportMode
 class PancakeStatus(BaseModel):
     configured: bool
     printer: str | None = None
+    process: str | None = None
     import_mode: PancakeImportMode
     reachable: bool | None = None
     checked_at: datetime | None = None
@@ -27,6 +28,7 @@ class PancakeConfigUpdate(BaseModel):
     url: str | None = Field(default=None, max_length=2048)
     token: str | None = Field(default=None, max_length=512)
     printer: str | None = Field(default=None, max_length=255)
+    process: str | None = Field(default=None, max_length=255)
     import_mode: PancakeImportMode | None = None
 
 
@@ -34,6 +36,7 @@ class OpenInPancakeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     printer: str | None = Field(default=None, max_length=255)
+    process: str | None = Field(default=None, max_length=255)
     import_mode: PancakeImportMode | None = None
     new_project: bool = False
 

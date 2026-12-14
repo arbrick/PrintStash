@@ -23,6 +23,7 @@ class PancakeSettings:
     url: str | None
     token: SecretStr | None
     printer: str | None
+    process: str | None
     import_mode: PancakeImportMode
 
     @property
@@ -60,6 +61,7 @@ def _resolve(
     url_override: str | None,
     token_override: str | None,
     printer: str,
+    process: str,
     import_mode: PancakeImportMode,
 ) -> PancakeSettings:
     env_url = _clean_url(settings.frozen.pancake_url)
@@ -77,6 +79,7 @@ def _resolve(
         url=url,
         token=SecretStr(token) if token and url else None,
         printer=printer or None,
+        process=process or None,
         import_mode=import_mode,
     )
 
@@ -87,6 +90,7 @@ def from_row(config: SystemConfig | None) -> PancakeSettings:
         None if config is None else config.pancake_url,
         None if config is None else config.pancake_token,
         (config and config.pancake_printer) or settings.frozen.pancake_printer,
+        (config and config.pancake_process) or settings.frozen.pancake_process,
         (config and config.pancake_import_mode) or settings.frozen.pancake_import_mode,
     )
 
@@ -99,6 +103,7 @@ def publish(config: SystemConfig) -> None:
         if config.pancake_token
         else None,
         "pancake_printer": config.pancake_printer,
+        "pancake_process": config.pancake_process,
         "pancake_import_mode": config.pancake_import_mode,
     }
     for key, value in values.items():
@@ -114,6 +119,7 @@ def apply_changes(
     url: str | None = None,
     token: str | None = None,
     printer: str | None = None,
+    process: str | None = None,
     import_mode: PancakeImportMode | None = None,
 ) -> None:
     """None keeps a field; an empty string clears its override."""
@@ -130,6 +136,8 @@ def apply_changes(
         config.pancake_token = token or None
     if printer is not None:
         config.pancake_printer = printer.strip() or None
+    if process is not None:
+        config.pancake_process = process.strip() or None
     if import_mode is not None:
         config.pancake_import_mode = import_mode
 

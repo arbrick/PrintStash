@@ -609,6 +609,7 @@ def open_in_pancake(
         public_url=settings.public_url,
         import_mode=body.import_mode or current.import_mode,
         printer=current.printer if body.printer is None else body.printer or None,
+        process=current.process if body.process is None else body.process or None,
         new_project=body.new_project,
         username=current_user.username,
     )

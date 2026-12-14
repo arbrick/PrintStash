@@ -216,6 +216,7 @@ class Settings(BaseSettings):
     pancake_url: str = ""
     pancake_token: SecretStr = SecretStr("")
     pancake_printer: str = ""
+    pancake_process: str = ""
     pancake_import_mode: PancakeImportMode = PancakeImportMode.ASK
 
     @field_validator("pancake_import_mode", mode="before")
