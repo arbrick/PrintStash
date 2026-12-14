@@ -38,6 +38,9 @@ def _meta(**overrides):
     [
         pytest.param("library", {}, id="full"),
         pytest.param(
+            "process", {"process": "0.20mm Standard @Snapmaker U1"}, id="process"
+        ),
+        pytest.param(
             "minimal",
             {"public_url": "", "printer": None, "import_mode": PancakeImportMode.ASK},
             id="minimal",

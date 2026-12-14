@@ -73,6 +73,7 @@ function PancakeForm({
   const [url, setUrl] = useState(config.url ?? "");
   const [token, setToken] = useState("");
   const [printer, setPrinter] = useState(config.printer ?? "");
+  const [process, setProcess] = useState(config.process ?? "");
   const [mode, setMode] = useState<PancakeImportMode>(config.import_mode);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -89,6 +90,7 @@ function PancakeForm({
           url: url === (config.url ?? "") ? undefined : url.trim(),
           token: token || undefined,
           printer: printer === (config.printer ?? "") ? undefined : printer,
+          process: process === (config.process ?? "") ? undefined : process,
           import_mode: mode === config.import_mode ? undefined : mode,
         },
         etag,
@@ -158,6 +160,19 @@ function PancakeForm({
           disabled={busy}
           maxLength={255}
           onChange={(event) => setPrinter(event.target.value)}
+          className={SETTINGS_FIELD}
+        />
+      </div>
+      <div className="settings-preference-row">
+        <label className="text-sm font-medium" htmlFor={`${id}-process`}>
+          {uiText("Print profile")}
+        </label>
+        <input
+          id={`${id}-process`}
+          value={process}
+          disabled={busy}
+          maxLength={255}
+          onChange={(event) => setProcess(event.target.value)}
           className={SETTINGS_FIELD}
         />
       </div>

@@ -16,6 +16,7 @@ const CONFIG: PancakeConfig = {
   url: "http://pancake:6868",
   has_token: true,
   printer: null,
+  process: null,
   import_mode: "ask",
   reachable: true,
   checked_at: null,
@@ -57,6 +58,19 @@ describe("PancakeConnectCard", () => {
     expect(JSON.parse(view.lastBody())).toEqual({ printer: "U1" });
     const call = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "PUT");
     expect(new Headers(call?.[1]?.headers).get("If-Match")).toBe('"vault-config-v1"');
+  });
+
+  it("saves the print profile next to the printer", async () => {
+    const user = userEvent.setup();
+    const view = renderCard({
+      "PUT /api/v1/integrations/pancake": saved({ ...CONFIG, process: "0.20mm Standard" }, 2),
+    });
+    await user.type(await screen.findByLabelText("Print profile"), "0.20mm Standard");
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(view.requestsWithMethod("PUT")).toHaveLength(1));
+    expect(JSON.parse(view.lastBody())).toEqual({ process: "0.20mm Standard" });
   });
 
   it("shows why the server is unusable", async () => {

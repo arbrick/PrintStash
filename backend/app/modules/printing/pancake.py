@@ -134,6 +134,7 @@ def handoff_meta(
     public_url: str,
     import_mode: PancakeImportMode,
     printer: str | None,
+    process: str | None = None,
     new_project: bool,
     username: str,
 ) -> dict:
@@ -146,6 +147,8 @@ def handoff_meta(
     options: dict[str, object] = {"mode": import_mode.value, "new_project": new_project}
     if printer:
         options["printer"] = printer
+    if process:
+        options["process"] = process
     return {
         "version": 1,
         "source": source,

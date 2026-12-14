@@ -6,6 +6,7 @@ export type PancakeImportMode = "ask" | "objects" | "settings";
 export interface PancakeStatus {
   configured: boolean;
   printer: string | null;
+  process: string | null;
   import_mode: PancakeImportMode;
   reachable: boolean | null;
   checked_at: string | null;
@@ -21,6 +22,7 @@ export interface PancakeConfigUpdate {
   url?: string;
   token?: string;
   printer?: string;
+  process?: string;
   import_mode?: PancakeImportMode;
 }
 

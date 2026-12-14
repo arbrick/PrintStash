@@ -8,6 +8,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 ### Added
 
 - Open a source model in PancakeSlicer from the library, once an address and token are set with `VAULT_PANCAKE_*` or in Settings. A new `/ingest/<job>` page follows a slice sent back to PrintStash and can preselect the print dialog.
+- Choose the PancakeSlicer print profile a handoff selects, with `VAULT_PANCAKE_PROCESS` or in Settings.
 - Add a beta Snapmaker U1 printer preset with four toolheads and material feeds, and a fail-closed tool-mapped start for the provider.
 - Add monthly print aggregates, bounded printer temperature series, editable telemetry retention, and projection health in embedded DuckDB.
 - Statistics now lets administrators inspect outcomes by printer and G-code revision, see frozen filament costs and their coverage, and open the jobs behind the totals.
