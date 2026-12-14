@@ -425,6 +425,7 @@ saved value overrides the variable.
 | `VAULT_PANCAKE_URL` | Empty | Address of PancakeSlicer as the API reaches it (`http://` or `https://`). The browser link comes from PancakeSlicer's own public URL. |
 | `VAULT_PANCAKE_TOKEN` | Empty | PancakeSlicer access token with the `slice` scope. It is never sent to a saved address on another origin. |
 | `VAULT_PANCAKE_PRINTER` | Empty | Printer preset to select in PancakeSlicer. |
+| `VAULT_PANCAKE_PROCESS` | Empty | Print profile to select in PancakeSlicer. |
 | `VAULT_PANCAKE_IMPORT_MODE` | `ask` | `ask`, `objects` (objects only) or `settings` (objects and project settings). |
 | `VAULT_PUBLIC_URL` | Empty | PrintStash's browser address; without it PancakeSlicer gets no link back to the Model. |
 

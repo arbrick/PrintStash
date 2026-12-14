@@ -188,6 +188,7 @@ services:
       # VAULT_PANCAKE_URL: http://pancakeslicer:6868
       # VAULT_PANCAKE_TOKEN: ""
       # VAULT_PANCAKE_PRINTER: ""
+      # VAULT_PANCAKE_PROCESS: ""
       # VAULT_PANCAKE_IMPORT_MODE: ask   # ask | objects | settings
       # PrintStash's own browser address, used for links back to a Model:
       # VAULT_PUBLIC_URL: https://printstash.example

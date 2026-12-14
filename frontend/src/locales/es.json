@@ -7211,6 +7211,7 @@
   "Not configured. Set an address and an access token.": "Sin configurar. Indica una dirección y un token de acceso.",
   "Access token": "Token de acceso",
   "Printer preset": "Perfil de impresora",
+  "Print profile": "Perfil de impresión",
   "Import mode": "Modo de importación",
   "Ask every time": "Preguntar siempre",
   "Objects only": "Solo objetos",

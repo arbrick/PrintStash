@@ -81,6 +81,7 @@ class SystemConfig(SQLModel, table=True):
         default=None, sa_column=Column(EncryptedText(), nullable=True)
     )
     pancake_printer: Optional[str] = Field(default=None, max_length=255)
+    pancake_process: Optional[str] = Field(default=None, max_length=255)
     pancake_import_mode: Optional[PancakeImportMode] = Field(
         default=None, sa_column=Column(EnumText(PancakeImportMode), nullable=True)
     )

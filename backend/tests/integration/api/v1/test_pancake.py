@@ -61,6 +61,7 @@ class TestPancakeConfig:
             "configured": False,
             "url": None,
             "printer": None,
+            "process": None,
             "import_mode": "ask",
             "has_token": False,
             "reachable": None,
@@ -106,6 +107,25 @@ class TestPancakeConfig:
 
         assert response.json()["printer"] == "Env printer"
         assert "pancake_printer" not in _overlay
+
+    def test_the_print_profile_round_trips_and_clears(
+        self, client, auth_headers, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(settings.frozen, "pancake_process", "Env profile")
+
+        saved = _put(client, auth_headers, process=" Fine ")
+        kept = _put(client, auth_headers, printer="U1")
+        saved_process = settings.pancake_process
+        cleared = _put(client, auth_headers, process="")
+
+        assert saved.json()["process"] == "Fine"
+        assert kept.json()["process"] == "Fine"
+        assert saved_process == "Fine"
+        assert cleared.json()["process"] == "Env profile"
+        assert "pancake_process" not in _overlay
+        assert client.get(f"{URL}/status", headers=auth_headers).json()[
+            "process"
+        ] == "Env profile"
 
     def test_omitted_and_masked_fields_are_unchanged(
         self, client, auth_headers, db_session: Session, server

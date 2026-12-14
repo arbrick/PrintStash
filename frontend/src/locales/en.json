@@ -7211,6 +7211,7 @@
   "Not configured. Set an address and an access token.": "Not configured. Set an address and an access token.",
   "Access token": "Access token",
   "Printer preset": "Printer preset",
+  "Print profile": "Print profile",
   "Import mode": "Import mode",
   "Ask every time": "Ask every time",
   "Objects only": "Objects only",
