@@ -40,6 +40,8 @@ CAMERA_JPEG = base64.b64decode(
 
 OTHER_FILE = "other_client.gcode"
 BUSY_MESSAGE = "Printer is not ready to start a new print job."
+# Settable, but left out of GET /__mock/state: its v1 schema closes the fault set.
+_UNREPORTED_FAULTS = {"busy_start_400", "other_client_at_start", "busy_at_start"}
 _SEND = "mock_u1.send"
 _LOG_ENTRY = "mock_u1.log_entry"
 
@@ -369,7 +371,7 @@ class U1State(MockState):
             "files": [entry["path"] for entry in self.files],
             "webhooks_state": self.webhooks_state,
             "idle_timeout_state": self.idle_timeout_state,
-            "faults": self.faults.model_dump(),
+            "faults": self.faults.model_dump(exclude=_UNREPORTED_FAULTS),
             "camera_awake": self.camera_awake,
         }
 

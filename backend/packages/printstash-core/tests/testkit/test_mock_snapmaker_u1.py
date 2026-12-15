@@ -36,9 +36,6 @@ FAULT_DEFAULTS = {
     "start_lag": None,
     "busy_after_upload": False,
     "busy_after_map": False,
-    "busy_start_400": False,
-    "other_client_at_start": False,
-    "busy_at_start": False,
     "empty_slot_after_upload": None,
     "fail_verify_query": False,
     "keep_map_after_print": False,
@@ -353,7 +350,7 @@ class TestPrint:
 
         assert response.json()["result"]["state"] == "error"
         assert u1.state()["filename"] == "other_client.gcode"
-        assert u1.state()["faults"]["busy_at_start"] is False
+        assert u1.start().json()["result"]["state"] == "error"
 
     def test_another_client_starts_its_own_file_instead(self, u1: U1) -> None:
         u1.fault(other_client_at_start=True)
@@ -364,7 +361,7 @@ class TestPrint:
         assert response.json() == {"result": "ok"}
         assert u1.state()["print_state"] == "printing"
         assert u1.state()["filename"] == "other_client.gcode"
-        assert u1.state()["faults"]["other_client_at_start"] is False
+        assert u1.start().json()["result"]["state"] == "error"
 
     def test_refuses_an_unknown_file(self, u1: U1) -> None:
         response = u1.start("missing.gcode")
