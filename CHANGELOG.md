@@ -14,7 +14,7 @@
 
 ### Fixed
 
-- A busy Snapmaker U1 no longer shows a started print that belongs to another client. The U1 answers a start during a print with HTTP 200 and an error body; PrintStash now treats that as a refused start (queued jobs end `dispatch_outcome_unknown`), including unmapped sends and starting an existing file, and rejects a started print that names a different file.
+- A busy Snapmaker U1 no longer shows a started print that belongs to another client. The U1 answers a start during a print with HTTP 200 and an error body; PrintStash now treats that as a refused start (a mapped queued job ends `dispatch_outcome_unknown`), including unmapped sends and starting an existing file, and rejects a started print that names a different file.
 - A Bambu start uses fresh printer status, refuses to start while slicing, and avoids replaying a start if the MQTT connection drops. The queue keeps an uncertain start visible for operator resolution.
 - 3MF conversions identify the slicer that saved a project and refuse conflicting signatures. Review what the target slicer may change before downloading a conversion or opening it in a slicer.
 - Multipart Model details are beside the parts list when the editor has room, and long part lists stay within the editor's scroll area. ([#784](https://github.com/xiao-villamor/PrintStash/issues/784))

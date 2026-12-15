@@ -252,7 +252,7 @@ class TestQueuedDispatch:
         assert _reload(db_session, job).state == PrintJobState.STARTED
         assert u1.writes() == []
 
-    def test_an_unmapped_job_refused_by_a_busy_printer_is_outcome_unknown(
+    def test_an_unmapped_job_refused_by_a_busy_printer_fails_like_a_refused_start(
         self,
         db_session: Session,
         u1: MockU1,
@@ -269,9 +269,12 @@ class TestQueuedDispatch:
         _dispatch(job)
 
         stored = _reload(db_session, job)
+        # Klipper refuses a second start while printing, so an unmapped start the
+        # printer answered is a plain failure (only a mapped start is fenced as
+        # outcome unknown); no map is written for an unmapped job.
         assert (stored.state, stored.error) == (
             PrintJobState.FAILED,
-            "dispatch_outcome_unknown",
+            "provider_transport_error",
         )
         assert u1.writes() == []
 
