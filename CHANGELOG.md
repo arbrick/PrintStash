@@ -107,6 +107,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 ### Fixed
 
+- Stop a Klipper printer's leftover `cancelled`, `complete` or `error` report from finishing a queued copy of the same file before it starts.
 - Resizing the window or the inspector keeps the card you were reading in view. After the column count changed, the grid could land about two thousand pixels away from it.
 - A server error no longer shows the server's own error text. The message names the error only when it is a code, such as `index_rebuild_unavailable`, and keeps its Reference; free text from the server could include file paths or a provider's response.
 - The library scrolls smoothly while printers are connected. Printer heartbeats, print progress, file sync and sign-ins counted as library changes, so open views refreshed their pages every few seconds; now only changes a card or filter shows do. A background refresh keeps the cards already loaded and your position instead of dropping the grid back to its first page, and it waits until you stop scrolling.
