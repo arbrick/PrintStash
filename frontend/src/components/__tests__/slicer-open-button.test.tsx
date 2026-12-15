@@ -299,6 +299,9 @@ describe("SlicerOpenButton project conversion", () => {
         expect.stringMatching(/\/slicer-url$/),
       ),
     );
+  });
+});
+
 describe("PancakeSlicer entry", () => {
   const STATUS = "GET /api/v1/integrations/pancake/status";
   const OPEN = "POST /api/v1/files/20/open-in-pancake";

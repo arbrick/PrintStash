@@ -286,6 +286,16 @@ export function SlicerOpenButton({
             )}
           </button>
         ))}
+        {offersPancake && (
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => void sendToPancake()}
+            className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-popover-hover focus-visible:bg-popover-hover outline-none transition-colors"
+          >
+            {PANCAKE_NAME}
+          </button>
+        )}
         <button
           type="button"
           role="menuitem"
@@ -296,15 +306,5 @@ export function SlicerOpenButton({
         </button>
       </DropdownMenu>
     </>
-      {offersPancake && (
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => void sendToPancake()}
-          className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-popover-hover focus-visible:bg-popover-hover outline-none transition-colors"
-        >
-          {PANCAKE_NAME}
-        </button>
-      )}
   );
 }
