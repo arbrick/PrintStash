@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from sqlmodel import Session, select
@@ -17,7 +18,13 @@ from app.db.models import (
     PrinterTool,
     User,
 )
-from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
+from app.modules.printing.feed_fit import (
+    Feed,
+    FeedFit,
+    Need,
+    fit_requirements,
+    physical_tool,
+)
 from app.schemas.materials import (
     ArtifactRequirementRead,
     CompatibilityPrinterRead,
@@ -260,7 +267,11 @@ def _normalise(value: str) -> str:
 
 
 def compatibility_for_printer(
-    session: Session, file_id: int, printer_id: int
+    session: Session,
+    file_id: int,
+    printer_id: int,
+    *,
+    tool_map: Sequence[int] | None = None,
 ) -> CompatibilityResult:
     artifact = session.get(File, file_id)
     printer = session.get(Printer, printer_id)
@@ -280,6 +291,7 @@ def compatibility_for_printer(
         requirements,
         metadata.nozzle_diameter_mm if metadata else None,
         read_material_state(session, printer_id),
+        tool_map=tool_map,
     )
 
 
@@ -287,6 +299,8 @@ def compatibility_for_material_state(
     requirements: list[ArtifactMaterialRequirement],
     nozzle: float | None,
     state: PrinterMaterialStateRead,
+    *,
+    tool_map: Sequence[int] | None = None,
 ) -> CompatibilityResult:
     required_types = {
         _normalise(row.material_type)
@@ -320,7 +334,11 @@ def compatibility_for_material_state(
 
     feed_fit = fit_requirements(
         [
-            Need(row.tool_index, row.material_type, row.color_hex)
+            Need(
+                physical_tool(row.tool_index, tool_map),
+                row.material_type,
+                row.color_hex,
+            )
             for row in requirements
             if row.material_type and row.material_type.strip()
         ],
@@ -329,6 +347,9 @@ def compatibility_for_material_state(
             for row in loaded
             if row.material_type and row.material_type.strip()
         ],
+        mapped_tool_keys=None
+        if tool_map is None
+        else {row.tool_key for row in state.slots if not row.stale and row.tool_key},
     )
     missing = list(feed_fit.short_types)
     reasons: list[str] = []

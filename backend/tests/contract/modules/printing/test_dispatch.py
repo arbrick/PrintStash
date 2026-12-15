@@ -21,15 +21,27 @@ from app.db.models import (
     ArtifactMaterialRequirement,
     File,
     Printer,
+    PrinterStatus,
     PrintJob,
     PrintJobState,
+    User,
 )
-from app.modules.printing import printer_jobs
+from app.modules.printing import materials, printer_jobs
 from app.modules.printing.printer_provider import (
     build_provider_registry,
     get_provider_client,
 )
-from tests.factories import a_gcode_artifact, build_printer
+from app.schemas.materials import (
+    ManualMaterialStateUpdate,
+    MaterialSlotWrite,
+    MaterialToolWrite,
+)
+from tests.factories import (
+    a_gcode_artifact,
+    build_print_job,
+    build_printer,
+    build_user,
+)
 from tests.fakes.snapmaker_u1 import MockU1, map_lines, running_u1
 from tests.paths import TESTS_DIR
 
@@ -350,4 +362,156 @@ class TestQueueWithToolMap:
             PrintJobState.FAILED,
             "printer_slot_mismatch",
         )
+        assert u1.log() == []
+
+
+MISMATCH = "material_mismatch_confirmation_required"
+SLOTS = ["PLA", "PETG", None, "PETG"]
+
+
+def _hardware_printer(session: Session, u1: MockU1, user: User) -> Printer:
+    printer = build_printer(
+        session,
+        moonraker_url=u1.base_url,
+        provider_variant="snapmaker_u1",
+        status=PrinterStatus.READY,
+    )
+    materials.replace_manual_state(
+        session,
+        int(printer.id),
+        ManualMaterialStateUpdate(
+            tools=[
+                MaterialToolWrite(tool_key=f"tool{index}", label=f"Tool {index}")
+                for index in range(len(SLOTS))
+            ],
+            slots=[
+                MaterialSlotWrite(
+                    slot_key=f"slot{index}",
+                    label=f"Slot {index}",
+                    tool_key=f"tool{index}",
+                    state="loaded" if material else "empty",
+                    material_type=material,
+                )
+                for index, material in enumerate(SLOTS)
+            ],
+        ),
+        user,
+    )
+    u1.patch(
+        filament={
+            "type": [material or "" for material in SLOTS],
+            "exist": [material is not None for material in SLOTS],
+        }
+    )
+    return printer
+
+
+class TestSendMaterialCheckWithToolMap:
+    def test_a_map_onto_matching_slots_is_sent(
+        self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
+    ) -> None:
+        printer = _hardware_printer(db_session, u1, build_user(db_session))
+        artifact = _artifact(db_session, "PETG", "PETG")
+        body = _send_body(artifact, tool_map=[1, 3], compatibility_policy="safe")
+
+        reply = _send(client, auth_headers, printer, body)
+
+        assert reply.status_code == 200, reply.text
+        assert u1.events()[-1] == START
+
+    @pytest.mark.parametrize("tool_map", [[0, 1], [1, 2]])
+    def test_a_map_onto_a_wrong_or_empty_slot_needs_confirmation(
+        self,
+        client: TestClient,
+        auth_headers: dict,
+        db_session: Session,
+        u1: MockU1,
+        tool_map: list[int],
+    ) -> None:
+        printer = _hardware_printer(db_session, u1, build_user(db_session))
+        artifact = _artifact(db_session, "PETG", "PETG")
+        body = _send_body(artifact, tool_map=tool_map, compatibility_policy="safe")
+
+        reply = _send(client, auth_headers, printer, body)
+
+        assert (reply.status_code, reply.json()["detail"]) == (409, MISMATCH)
+        assert _stored_jobs(db_session) == []
+        assert u1.log() == []
+
+    def test_a_mismatch_is_sent_when_allowed(
+        self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
+    ) -> None:
+        printer = _hardware_printer(db_session, u1, build_user(db_session))
+        artifact = _artifact(db_session, "PETG", "PETG")
+        body = _send_body(
+            artifact, tool_map=[0, 1], compatibility_policy="allow_mismatch"
+        )
+
+        reply = _send(client, auth_headers, printer, body)
+
+        assert reply.status_code == 200, reply.text
+        assert u1.events()[-1] == START
+
+    def test_an_empty_mapped_slot_is_refused_even_when_mismatch_is_allowed(
+        self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
+    ) -> None:
+        printer = _hardware_printer(db_session, u1, build_user(db_session))
+        artifact = _artifact(db_session, "PETG", "PETG")
+        body = _send_body(
+            artifact, tool_map=[1, 2], compatibility_policy="allow_mismatch"
+        )
+
+        reply = _send(client, auth_headers, printer, body)
+
+        assert (reply.status_code, reply.json()["detail"]) == (
+            409,
+            "printer_slot_mismatch",
+        )
+        assert u1.log() == []
+
+    def test_a_send_without_a_map_keeps_the_tool_for_tool_reading(
+        self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
+    ) -> None:
+        printer = _hardware_printer(db_session, u1, build_user(db_session))
+        artifact = _artifact(db_session, "PETG", "PETG")
+        body = _send_body(artifact, tool_map=None, compatibility_policy="safe")
+
+        reply = _send(client, auth_headers, printer, body)
+
+        assert (reply.status_code, reply.json()["detail"]) == (409, MISMATCH)
+
+
+class TestClaimWithToolMap:
+    def test_a_job_mapped_onto_matching_slots_is_claimed_and_started(
+        self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
+    ) -> None:
+        printer = _hardware_printer(db_session, u1, build_user(db_session))
+        artifact = _artifact(db_session, "PETG", "PETG")
+        body = _queue_body(
+            artifact, printer, tool_map=[1, 3], compatibility_policy="safe"
+        )
+        reply = _queue(client, auth_headers, body)
+        assert reply.status_code == 201, reply.text
+
+        _dispatch()
+
+        [job] = _stored_jobs(db_session)
+        assert (job.state, job.blocked_reason) == (PrintJobState.STARTED, None)
+
+    def test_a_job_mapped_onto_a_wrong_slot_is_blocked_at_the_claim(
+        self, db_session: Session, u1: MockU1
+    ) -> None:
+        printer = _hardware_printer(db_session, u1, build_user(db_session))
+        build_print_job(
+            db_session,
+            _artifact(db_session, "PETG", "PETG"),
+            printer=printer,
+            state=PrintJobState.QUEUED,
+            tool_map=[0, 1],
+        )
+
+        _dispatch()
+
+        [job] = _stored_jobs(db_session)
+        assert (job.state, job.blocked_reason) == (PrintJobState.QUEUED, MISMATCH)
         assert u1.log() == []
