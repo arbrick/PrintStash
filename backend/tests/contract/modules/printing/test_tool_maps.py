@@ -252,6 +252,29 @@ class TestQueuedDispatch:
         assert _reload(db_session, job).state == PrintJobState.STARTED
         assert u1.writes() == []
 
+    def test_an_unmapped_job_refused_by_a_busy_printer_is_outcome_unknown(
+        self,
+        db_session: Session,
+        u1: MockU1,
+        backend: _Backend,
+        stored_maps: dict,
+    ) -> None:
+        job = _job(
+            db_session,
+            _printer(db_session, u1.base_url),
+            a_gcode_artifact(db_session),
+        )
+        u1.fault(busy_at_start=True)
+
+        _dispatch(job)
+
+        stored = _reload(db_session, job)
+        assert (stored.state, stored.error) == (
+            PrintJobState.FAILED,
+            "dispatch_outcome_unknown",
+        )
+        assert u1.writes() == []
+
     @pytest.mark.parametrize(
         ("setup", "code"),
         [
@@ -261,6 +284,8 @@ class TestQueuedDispatch:
             ({"faults": {"ignore_map": True}}, "printer_map_verify_failed"),
             ({"faults": {"reject_start": True}}, "dispatch_outcome_unknown"),
             ({"faults": {"start_500": True}}, "dispatch_outcome_unknown"),
+            ({"faults": {"busy_at_start": True}}, "dispatch_outcome_unknown"),
+            ({"faults": {"other_client_at_start": True}}, "dispatch_outcome_unknown"),
             ({"faults": {"reject_upload": True}}, "provider_transport_error"),
             ({"idle_timeout_state": "Printing"}, "printer_not_ready"),
             (

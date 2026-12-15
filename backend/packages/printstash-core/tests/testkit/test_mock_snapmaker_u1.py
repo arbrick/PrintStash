@@ -323,7 +323,45 @@ class TestPrint:
 
         response = u1.start()
 
+        assert response.status_code == 200
+        assert response.json() == {
+            "result": {
+                "state": "error",
+                "message": "Printer is not ready to start a new print job.",
+            }
+        }
+
+    def test_refuses_a_second_start_with_a_400_on_request(self, u1: U1) -> None:
+        u1.fault(busy_start_400=True)
+        u1.upload()
+        u1.start()
+
+        response = u1.start()
+
         assert response.json()["error"]["message"] == "Printer is busy"
+
+    def test_another_client_wins_the_race_and_the_start_is_refused(
+        self, u1: U1
+    ) -> None:
+        u1.fault(busy_at_start=True)
+        u1.upload()
+
+        response = u1.start()
+
+        assert response.json()["result"]["state"] == "error"
+        assert u1.state()["filename"] == "other_client.gcode"
+        assert u1.start().json()["result"]["state"] == "error"
+
+    def test_another_client_starts_its_own_file_instead(self, u1: U1) -> None:
+        u1.fault(other_client_at_start=True)
+        u1.upload()
+
+        response = u1.start()
+
+        assert response.json() == {"result": "ok"}
+        assert u1.state()["print_state"] == "printing"
+        assert u1.state()["filename"] == "other_client.gcode"
+        assert u1.start().json()["result"]["state"] == "error"
 
     def test_refuses_an_unknown_file(self, u1: U1) -> None:
         response = u1.start("missing.gcode")
@@ -446,7 +484,7 @@ class TestPrint:
             "status": None,
             "dropped": True,
         }
-        assert u1.start().json()["error"]["message"] == "Printer is busy"
+        assert u1.start().json()["result"]["state"] == "error"
 
     def test_reports_standby_during_the_start_lag(self, u1: U1) -> None:
         u1.fault(start_lag=1)

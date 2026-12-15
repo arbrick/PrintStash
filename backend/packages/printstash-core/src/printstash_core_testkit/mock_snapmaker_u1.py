@@ -38,6 +38,10 @@ CAMERA_JPEG = base64.b64decode(
     "AAAAAAAAAAAAA//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AN//Z"
 )
 
+OTHER_FILE = "other_client.gcode"
+BUSY_MESSAGE = "Printer is not ready to start a new print job."
+# Settable, but left out of GET /__mock/state: its v1 schema closes the fault set.
+_UNREPORTED_FAULTS = {"busy_start_400", "other_client_at_start", "busy_at_start"}
 _SEND = "mock_u1.send"
 _LOG_ENTRY = "mock_u1.log_entry"
 
@@ -56,6 +60,9 @@ class Faults(BaseModel):
     start_lag: Optional[float] = Field(None, ge=0, allow_inf_nan=False)
     busy_after_upload: bool = False
     busy_after_map: bool = False
+    busy_start_400: bool = False
+    other_client_at_start: bool = False
+    busy_at_start: bool = False
     empty_slot_after_upload: Optional[int] = Field(None, ge=0, le=3)
     fail_verify_query: bool = False
     keep_map_after_print: bool = False
@@ -364,7 +371,7 @@ class U1State(MockState):
             "files": [entry["path"] for entry in self.files],
             "webhooks_state": self.webhooks_state,
             "idle_timeout_state": self.idle_timeout_state,
-            "faults": self.faults.model_dump(),
+            "faults": self.faults.model_dump(exclude=_UNREPORTED_FAULTS),
             "camera_awake": self.camera_awake,
         }
 
@@ -535,8 +542,18 @@ def create_u1_app(state: U1State) -> FastAPI:
             return _error(500, "start failed")
         if state.faults.reject_start:
             return _error(400, "start refused")
+        if state.faults.other_client_at_start or state.faults.busy_at_start:
+            answer_ok = state.faults.other_client_at_start
+            state.faults.other_client_at_start = False
+            state.faults.busy_at_start = False
+            state.file_contents.setdefault(OTHER_FILE, b"G28\n")
+            state.start(OTHER_FILE)
+            if answer_ok:
+                return _ok("ok")
         if state.sim.is_active():
-            return _error(400, "Printer is busy")
+            if state.faults.busy_start_400:
+                return _error(400, "Printer is busy")
+            return _ok({"state": "error", "message": BUSY_MESSAGE})
         if filename not in state.file_contents:
             return _error(404, "File not found")
         drop = state.faults.drop_start_response
