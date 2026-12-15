@@ -22,6 +22,8 @@ from printstash_core.printers.snapmaker_u1 import (
     SnapmakerU1Client,
     _material_slots,
     _normalize,
+    foreign_print,
+    start_rejection,
 )
 from printstash_core.printers.tool_map import (
     full_tool_map,
@@ -179,3 +181,106 @@ class TestStartOutcomes:
 
         assert not isinstance(raised.value, MoonrakerHTTPError)
         assert len(printer.writes) == 4
+
+
+class TestStartReceipt:
+    @pytest.mark.parametrize(
+        ("receipt", "message"),
+        [
+            ({"result": {"state": "error", "message": "busy"}}, "busy"),
+            ({"result": {"state": "error"}}, "print start rejected"),
+            ({"result": "ok"}, None),
+            ({"result": {"state": "ok"}}, None),
+            ({"result": {"message": "busy"}}, None),
+            ({"result": ["error"]}, None),
+            ({"error": {"state": "error"}}, None),
+            ({"raw": "ok"}, None),
+            (None, None),
+        ],
+    )
+    def test_only_the_error_object_is_a_rejection(
+        self, receipt: Any, message: str | None
+    ) -> None:
+        assert start_rejection(receipt) == message
+
+    @pytest.mark.parametrize(
+        ("state", "filename", "foreign"),
+        [
+            ("printing", "other.gcode", True),
+            ("paused", "other.gcode", True),
+            ("printing", "a.gcode", False),
+            ("printing", None, False),
+            ("printing", "", False),
+            ("complete", "other.gcode", False),
+            ("standby", "other.gcode", False),
+        ],
+    )
+    def test_a_live_print_must_be_our_file(
+        self, state: str, filename: str | None, foreign: bool
+    ) -> None:
+        status = {
+            "result": {
+                "status": {"print_stats": {"state": state, "filename": filename}}
+            }
+        }
+
+        assert foreign_print(status, "a.gcode") is foreign
+
+
+class TestStartAnswers:
+    def _run(self, answer: dict[str, Any], stats: dict[str, Any]) -> _Printer:
+        printer = _Printer(200)
+        base = printer.__call__
+        started = False
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal started
+            if request.url.path == "/printer/print/start":
+                started = True
+                return httpx.Response(200, json=answer)
+            response = base(request)
+            if started and request.url.path != "/printer/gcode/script":
+                body = response.json()
+                body["result"]["status"]["print_stats"] = stats
+                return httpx.Response(200, json=body)
+            return response
+
+        client = _client(handler)
+        client.start_poll_interval = 0.01
+        client.start_poll_timeout = 0.2
+        printer.outcome = None
+        try:
+            asyncio.run(client.start_with_tool_map("a.gcode", [1]))
+        except MoonrakerHTTPError as exc:
+            printer.outcome = exc
+        return printer
+
+    def test_the_error_body_is_a_definite_rejection(self) -> None:
+        printer = self._run(
+            {"result": {"state": "error", "message": "Printer is not ready"}},
+            {"state": "standby"},
+        )
+
+        assert "Printer is not ready" in str(printer.outcome)
+        assert len(printer.writes) == 8
+
+    def test_a_foreign_print_resets_nothing_while_it_runs(self) -> None:
+        printer = self._run(
+            {"result": "ok"}, {"state": "printing", "filename": "other.gcode"}
+        )
+
+        assert printer.outcome is not None
+        assert len(printer.writes) == 4
+
+    def test_our_file_is_accepted(self) -> None:
+        printer = self._run(
+            {"result": "ok"}, {"state": "printing", "filename": "a.gcode"}
+        )
+
+        assert printer.outcome is None
+        assert len(printer.writes) == 4
+
+    def test_a_status_without_a_filename_is_accepted(self) -> None:
+        printer = self._run({"result": "ok"}, {"state": "printing"})
+
+        assert printer.outcome is None

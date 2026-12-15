@@ -261,6 +261,8 @@ class TestQueuedDispatch:
             ({"faults": {"ignore_map": True}}, "printer_map_verify_failed"),
             ({"faults": {"reject_start": True}}, "dispatch_outcome_unknown"),
             ({"faults": {"start_500": True}}, "dispatch_outcome_unknown"),
+            ({"faults": {"busy_at_start": True}}, "dispatch_outcome_unknown"),
+            ({"faults": {"other_client_at_start": True}}, "dispatch_outcome_unknown"),
             ({"faults": {"reject_upload": True}}, "provider_transport_error"),
             ({"idle_timeout_state": "Printing"}, "printer_not_ready"),
             (
