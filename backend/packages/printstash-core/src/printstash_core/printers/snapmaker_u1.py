@@ -49,9 +49,7 @@ _UNKNOWN_COLOR = "#9CA3AF"
 _DEFINITE_REJECTIONS = frozenset({400, 404, 409})
 _STARTED_STATES = frozenset({"printing", "paused", "complete", "cancelled", "error"})
 _RESETTABLE_STATES = IDLE_PRINT_STATES | {"error"}
-# Complete/cancelled/error may still name the previous print, so only a live
-# print proves whose file is running.
-_OWNED_CHECK_STATES = frozenset({"printing", "paused"})
+_LIVE_STATES = frozenset({"printing", "paused"})
 
 
 class _StartRejected(MoonrakerHTTPError):
@@ -67,11 +65,17 @@ def start_rejection(receipt: object) -> str | None:
     return None
 
 
+def _rejected(message: str) -> _StartRejected:
+    return _StartRejected(
+        f"print start rejected: {message}", status=200, body_excerpt=message[:200]
+    )
+
+
 def foreign_print(status: Mapping[str, Any], remote_filename: str) -> bool:
-    """True when a live print reports a file other than ``remote_filename``."""
+    """True when a started state names a file other than ``remote_filename``."""
 
     stats = status_object(status, "print_stats")
-    if print_state(status) not in _OWNED_CHECK_STATES:
+    if print_state(status) not in _STARTED_STATES:
         return False
     filename = stats.get("filename")
     return bool(filename) and filename != remote_filename
@@ -252,6 +256,15 @@ class SnapmakerU1Client(MoonrakerClient):
         except MoonrakerError as exc:
             self._logger.warning("partial upload not deleted: %s", exc)
 
+    # -- start --------------------------------------------------------------
+
+    async def start_print(self, remote_filename: str) -> dict[str, Any]:
+        receipt = await super().start_print(remote_filename)
+        message = start_rejection(receipt)
+        if message is not None:
+            raise _rejected(message)
+        return receipt
+
     # -- tool-mapped start --------------------------------------------------
 
     async def start_with_tool_map(
@@ -298,11 +311,7 @@ class SnapmakerU1Client(MoonrakerClient):
             message = start_rejection(receipt)
             if message is not None:
                 await self._reset_unlocked()
-                raise _StartRejected(
-                    f"print start rejected: {message}",
-                    status=200,
-                    body_excerpt=message[:200],
-                )
+                raise _rejected(message)
             try:
                 await self._await_started_unlocked(remote_filename)
             except _StartRejected:
@@ -391,7 +400,10 @@ class SnapmakerU1Client(MoonrakerClient):
 
     async def _await_started_unlocked(self, remote_filename: str) -> None:
         # Firmware may report standby briefly; releasing the lock then would let
-        # a second sender rewrite the map under the running print.
+        # a second sender rewrite the map under the running print. A finished
+        # state can still name the previous print, so it is only foreign if it
+        # stays that way until the deadline.
+        foreign = False
         try:
             async with asyncio.timeout(self.start_poll_timeout):
                 while True:
@@ -400,21 +412,19 @@ class SnapmakerU1Client(MoonrakerClient):
                     except MoonrakerError:
                         status = {}
                     state = print_state(status)
-                    if state in _STARTED_STATES:
-                        self._check_started_file(status, remote_filename)
+                    if state:
+                        foreign = foreign_print(status, remote_filename)
+                    if state in _STARTED_STATES and not foreign:
+                        if not status_object(status, "print_stats").get("filename"):
+                            self._logger.warning(
+                                "print state has no filename; ownership unchecked"
+                            )
                         return
+                    if state in _LIVE_STATES and foreign:
+                        break
                     await asyncio.sleep(self.start_poll_interval)
         except TimeoutError:
-            self._logger.warning("print accepted but not yet reported as printing")
-
-    def _check_started_file(
-        self, status: Mapping[str, Any], remote_filename: str
-    ) -> None:
-        if foreign_print(status, remote_filename):
-            raise _StartRejected(
-                "print start rejected: another print is running",
-                status=200,
-                body_excerpt="foreign print",
-            )
-        if not status_object(status, "print_stats").get("filename"):
-            self._logger.warning("print state has no filename; ownership unchecked")
+            if not foreign:
+                self._logger.warning("print accepted but not yet reported as printing")
+                return
+        raise _rejected("another file is loaded on the printer")

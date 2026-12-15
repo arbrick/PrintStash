@@ -133,6 +133,42 @@ def _dispatch() -> None:
     )
 
 
+class TestUnmappedStartOnABusyPrinter:
+    def test_an_immediate_send_fails(
+        self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
+    ) -> None:
+        printer = _printer(db_session, u1)
+        artifact = _artifact(db_session)
+        u1.fault(busy_at_start=True)
+        body = {"file_id": artifact.id, "start_print": True}
+
+        reply = _send(client, auth_headers, printer, body)
+
+        assert reply.status_code == 502, reply.text
+        [job] = _stored_jobs(db_session)
+        assert job.state == PrintJobState.FAILED
+        assert u1.events().count(START) == 1
+        assert u1.writes() == []
+
+    def test_starting_a_file_on_the_printer_fails(
+        self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
+    ) -> None:
+        printer = _printer(db_session, u1)
+        u1.put_file("part.gcode")
+        u1.fault(busy_at_start=True)
+
+        reply = client.post(
+            f"/api/v1/printers/{printer.id}/start",
+            json={"remote_filename": "part.gcode"},
+            headers=auth_headers,
+        )
+
+        assert reply.status_code == 502, reply.text
+        [job] = _stored_jobs(db_session)
+        assert job.state == PrintJobState.FAILED
+        assert u1.writes() == []
+
+
 class TestSendWithToolMap:
     def test_the_map_reaches_the_printer(
         self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1

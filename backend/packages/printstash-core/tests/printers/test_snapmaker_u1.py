@@ -211,11 +211,13 @@ class TestStartReceipt:
             ("printing", "a.gcode", False),
             ("printing", None, False),
             ("printing", "", False),
-            ("complete", "other.gcode", False),
+            ("complete", "other.gcode", True),
+            ("cancelled", "other.gcode", True),
+            ("error", "other.gcode", True),
             ("standby", "other.gcode", False),
         ],
     )
-    def test_a_live_print_must_be_our_file(
+    def test_a_started_state_must_name_our_file(
         self, state: str, filename: str | None, foreign: bool
     ) -> None:
         status = {
@@ -228,10 +230,11 @@ class TestStartReceipt:
 
 
 class TestStartAnswers:
-    def _run(self, answer: dict[str, Any], stats: dict[str, Any]) -> _Printer:
+    def _run(self, answer: dict[str, Any], *stats: dict[str, Any]) -> _Printer:
         printer = _Printer(200)
         base = printer.__call__
         started = False
+        remaining = list(stats)
 
         def handler(request: httpx.Request) -> httpx.Response:
             nonlocal started
@@ -241,7 +244,9 @@ class TestStartAnswers:
             response = base(request)
             if started and request.url.path != "/printer/gcode/script":
                 body = response.json()
-                body["result"]["status"]["print_stats"] = stats
+                body["result"]["status"]["print_stats"] = (
+                    remaining.pop(0) if len(remaining) > 1 else remaining[0]
+                )
                 return httpx.Response(200, json=body)
             return response
 
@@ -284,3 +289,46 @@ class TestStartAnswers:
         printer = self._run({"result": "ok"}, {"state": "printing"})
 
         assert printer.outcome is None
+
+    @pytest.mark.parametrize("state", ["complete", "cancelled", "error"])
+    def test_a_finished_foreign_file_is_a_rejection(self, state: str) -> None:
+        printer = self._run(
+            {"result": "ok"}, {"state": state, "filename": "other.gcode"}
+        )
+
+        assert printer.outcome is not None
+        assert len(printer.writes) == 8
+
+    def test_the_previous_prints_leftover_state_is_waited_out(self) -> None:
+        printer = self._run(
+            {"result": "ok"},
+            {"state": "complete", "filename": "old.gcode"},
+            {"state": "printing", "filename": "a.gcode"},
+        )
+
+        assert printer.outcome is None
+        assert len(printer.writes) == 4
+
+
+class TestUnmappedStart:
+    def _start(self, answer: dict[str, Any], variant: str) -> Any:
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json=answer)
+
+        transport = httpx.MockTransport(handler)
+        client = MoonrakerFactory(
+            http_client_factory=lambda: httpx.AsyncClient(transport=transport)
+        ).build(MoonrakerConfig("http://u1.local", variant=variant))
+        return asyncio.run(client.start("a.gcode"))
+
+    BUSY = {"result": {"state": "error", "message": "busy"}}
+
+    def test_the_u1_raises_on_the_error_body(self) -> None:
+        with pytest.raises(MoonrakerHTTPError, match="busy"):
+            self._start(self.BUSY, "snapmaker_u1")
+
+    def test_the_u1_returns_an_accepted_receipt(self) -> None:
+        assert self._start({"result": "ok"}, "snapmaker_u1") == {"result": "ok"}
+
+    def test_generic_moonraker_is_unchanged(self) -> None:
+        assert self._start(self.BUSY, "generic") == self.BUSY
