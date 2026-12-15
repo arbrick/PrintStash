@@ -108,6 +108,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 ### Fixed
 
+- Check a tool-mapped print's material against the mapped printer slots, not the file's own tool numbers, when sending, queueing, moving or routing it.
 - Check a tool-mapped queue job's material against the mapped printer slots, not the file's own tool numbers, when queueing, moving or routing it.
 - Resizing the window or the inspector keeps the card you were reading in view. After the column count changed, the grid could land about two thousand pixels away from it.
 - A server error no longer shows the server's own error text. The message names the error only when it is a code, such as `index_rebuild_unavailable`, and keeps its Reference; free text from the server could include file paths or a provider's response.

@@ -18,6 +18,7 @@ whether a print fits; it is returned as an advisory.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -49,6 +50,12 @@ class FitResult:
     color_advisories: tuple[str, ...]
 
 
+def physical_tool(index: int, tool_map: Sequence[int] | None) -> int:
+    if tool_map is None or not 0 <= index < len(tool_map):
+        return index
+    return tool_map[index]
+
+
 def normalise(value: str) -> str:
     return value.strip().casefold()
 
@@ -59,9 +66,20 @@ def _advisory(need: Need, feed: Feed) -> str | None:
     return None
 
 
-def fit_requirements(needs: list[Need], feeds: list[Feed]) -> FitResult:
-    """Place every need on a distinct feed of the same material."""
+def fit_requirements(
+    needs: list[Need],
+    feeds: list[Feed],
+    *,
+    mapped_tool_keys: set[str] | None = None,
+) -> FitResult:
+    """Place every need on a distinct feed of the same material.
+
+    *mapped_tool_keys* are every tool the printer reports a slot for, loaded or
+    not. Given, needs already name physical tools and are matched by tool only.
+    """
     ordered = sorted(needs, key=lambda need: need.tool_index)
+    if mapped_tool_keys:
+        return _fit_by_tool(ordered, feeds, mapped_tool_keys)
     tool_keys = {feed.tool_key for feed in feeds if feed.tool_key}
     if len(tool_keys) > 1:
         return _fit_by_tool(ordered, feeds, tool_keys)
