@@ -22,6 +22,7 @@ upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse
 
 ### Fixed
 
+- Check a tool-mapped queue job's material against the mapped printer slots, not the file's own tool numbers, when queueing, moving or routing it.
 - Stop a Klipper printer's leftover `cancelled`, `complete` or `error` report from finishing a queued copy of the same file before it starts.
 - Exclude prints from Statistics while their printer, Model, Artifact, or collection is in Trash. Restoring those records restores their contribution to the totals.
 

@@ -379,6 +379,7 @@ def _claim_next_sync() -> int | None:
                     file_id=row.file_id,
                     target_group=row.target_group,
                     compatibility_policy=row.compatibility_policy,
+                    tool_map=row.tool_map,
                 )
             except fleet.FleetError as exc:
                 printer, blocked_reason = None, exc.code
