@@ -116,6 +116,8 @@ _TERMINAL_EVENT: Dict[PrintJobState, NotificationEventType] = {
 # these arrives, even when the provider cleared its filename during recovery.
 _NO_ACTIVE_JOB_STATES = frozenset({"idle", "ready", "standby"})
 _OBSERVED_ACTIVE_JOB_STATES = (PrintJobState.PRINTING, PrintJobState.PAUSED)
+_TERMINAL_REPORT_STATES = frozenset({"complete", "cancelled", "error", "failed"})
+_UNSTARTED_JOB_STATES = (PrintJobState.QUEUED, PrintJobState.UPLOADING)
 
 
 def _derive_printer_status(snapshot: Dict[str, Any]) -> tuple[str, PrinterStatus]:
@@ -258,6 +260,10 @@ def _identityless_filename_match_allowed(
         or candidate.source == "vault"
         or not _bambu_identity(candidate)
     )
+
+
+def _not_yet_started(job: PrintJob) -> bool:
+    return job.state in _UNSTARTED_JOB_STATES and job.started_at is None
 
 
 def _bambu_project_task_transition(
@@ -1023,6 +1029,13 @@ class PrinterHub:
             )
             cached = self._active_job_cache.get(printer_id)
             incoming_identity = _bambu_identity(print_stats)
+            # Klipper repeats the last terminal state and filename until the
+            # file is reset, so a filename alone cannot finish a waiting job.
+            stale_if_unstarted = (
+                printer is not None
+                and printer.provider == PrinterProvider.MOONRAKER
+                and ms_state in _TERMINAL_REPORT_STATES
+            )
             if job is None and cached is not None:
                 cached_job = session.get(PrintJob, cached[1])
                 # Keep identity continuity ahead of the printer's transient
@@ -1038,6 +1051,9 @@ class PrinterHub:
                         (
                             not incoming_identity
                             and cached_job.remote_filename == filename
+                            and not (
+                                stale_if_unstarted and _not_yet_started(cached_job)
+                            )
                             and _identityless_filename_match_allowed(
                                 bambu_printer, cached_job
                             )
@@ -1137,6 +1153,7 @@ class PrinterHub:
                             candidate.remote_filename == filename
                             and candidate.finished_at is None
                             and candidate.dedupe_absorbed_at is None
+                            and not (stale_if_unstarted and _not_yet_started(candidate))
                             and _identityless_filename_match_allowed(
                                 bambu_printer, candidate
                             )
@@ -1151,13 +1168,7 @@ class PrinterHub:
                 if (
                     job is None
                     and not incoming_identity
-                    and ms_state
-                    in (
-                        "complete",
-                        "cancelled",
-                        "error",
-                        "failed",
-                    )
+                    and ms_state in _TERMINAL_REPORT_STATES
                 ):
                     for candidate in rows:
                         if (
