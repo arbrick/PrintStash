@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 from alembic import op
 from app.db import (
-    config_edit_contracts_v6,
+    config_edit_contracts_v7,
     notification_edit_contracts_v1,
     search_edit_contracts_v1,
     spoolman_edit_contracts_v1,
@@ -28,7 +28,7 @@ depends_on: Union[str, Sequence[str], None] = None
 def _restore_edit_triggers() -> None:
     # SQLite batch mode replaces the table and drops its triggers.
     connection = op.get_bind()
-    config_edit_contracts_v6.install(connection)
+    config_edit_contracts_v7.install(connection)
     notification_edit_contracts_v1.install(connection)
     search_edit_contracts_v1.install(connection)
     spoolman_edit_contracts_v1.install(connection)
