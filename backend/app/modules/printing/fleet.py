@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from datetime import datetime
@@ -287,13 +287,24 @@ def _eligible(
     )
 
 
+def _physical_tool(index: int, tool_map: Sequence[int] | None) -> int:
+    if tool_map is None or not 0 <= index < len(tool_map):
+        return index
+    return tool_map[index]
+
+
 def _compatibility_rank(
     printer: Printer,
     file_id: int | None,
     snapshot: RoutingSnapshot | None,
     plate_index: int | None = None,
+    tool_map: Sequence[int] | None = None,
 ) -> int:
-    """Return 0 compatible, 1 unknown, 2 known mismatch."""
+    """Return 0 compatible, 1 unknown, 2 known mismatch.
+
+    With a *tool_map*, file tool ``i`` is judged against physical tool
+    ``tool_map[i]``.
+    """
 
     if file_id is None or snapshot is None or printer.id is None:
         return 1
@@ -340,7 +351,11 @@ def _compatibility_rank(
     )
     feed_fit = fit_requirements(
         [
-            Need(row.tool_index, row.material_type, row.color_hex)
+            Need(
+                _physical_tool(row.tool_index, tool_map),
+                row.material_type,
+                row.color_hex,
+            )
             for row in requirements
             if row.material_type and row.material_type.strip()
         ],
@@ -498,6 +513,7 @@ def choose_printer(
     check_feeds: bool = False,
     target_group: str | None = None,
     compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE,
+    tool_map: Sequence[int] | None = None,
 ) -> tuple[Printer | None, str | None]:
     printers = list(
         snapshot.printers
@@ -551,7 +567,7 @@ def choose_printer(
             raise FleetError("artifact_format_not_supported")
         if _eligible(session, printer, snapshot) and (reason := feed_reason(printer)):
             return printer, reason
-        rank = _compatibility_rank(printer, file_id, snapshot, plate_index)
+        rank = _compatibility_rank(printer, file_id, snapshot, plate_index, tool_map)
         if rank == 2 and compatibility_policy == CompatibilityPolicy.SAFE:
             return printer, "material_mismatch_confirmation_required"
         return (
@@ -565,7 +581,7 @@ def choose_printer(
         if not _accepts_artifact(printer, artifact_format):
             return None, "no_format_compatible_printer"
         if (
-            _compatibility_rank(printer, file_id, snapshot, plate_index) == 2
+            _compatibility_rank(printer, file_id, snapshot, plate_index, tool_map) == 2
             and compatibility_policy == CompatibilityPolicy.SAFE
         ):
             return None, "no_material_compatible_printer"
@@ -586,7 +602,7 @@ def choose_printer(
         eligible = [
             row
             for row in eligible
-            if _compatibility_rank(row, file_id, snapshot, plate_index) < 2
+            if _compatibility_rank(row, file_id, snapshot, plate_index, tool_map) < 2
         ]
     if not eligible:
         return None, "no_material_compatible_printer"
@@ -594,7 +610,7 @@ def choose_printer(
     oldest = datetime.min
     eligible.sort(
         key=lambda row: (
-            _compatibility_rank(row, file_id, snapshot, plate_index),
+            _compatibility_rank(row, file_id, snapshot, plate_index, tool_map),
             counts.get(row.id or 0, 0),
             row.last_seen_at or oldest,
             row.id or 0,
@@ -656,6 +672,7 @@ def enqueue_job(
         plate_index=plate_index,
         target_group=payload.target_group,
         compatibility_policy=payload.compatibility_policy,
+        tool_map=payload.tool_map,
     )
     if blocked_reason == "material_mismatch_confirmation_required":
         raise FleetError(blocked_reason)
@@ -1035,6 +1052,7 @@ def update_queue_job(
             ),
             compatibility_policy=payload.compatibility_policy
             or job.compatibility_policy,
+            tool_map=job.tool_map,
         )
         if blocked == "material_mismatch_confirmation_required":
             raise FleetError(blocked)
@@ -1217,6 +1235,7 @@ def retry_queue_job(session: Session, job_id: int, current_user: User) -> PrintJ
         plate_index=job.plate_index,
         target_group=job.target_group,
         compatibility_policy=job.compatibility_policy,
+        tool_map=job.tool_map,
     )
     job.printer_id = printer.id if printer else None
     job.printer_name = printer.name if printer else None
