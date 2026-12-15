@@ -115,7 +115,7 @@ async def send_to_printer(
     if payload.start_print:
         try:
             compatibility = materials.compatibility_for_printer(
-                session, int(f.id), printer_id
+                session, int(f.id), printer_id, tool_map=tool_map
             )
         except materials.MaterialStateError as exc:
             raise OperationError(exc.code, kind=ErrorKind.NOT_FOUND) from exc

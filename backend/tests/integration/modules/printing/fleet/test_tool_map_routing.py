@@ -9,6 +9,7 @@ keeps the old tool-for-tool reading.
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError
 from sqlmodel import Session
 
 from app.db.models import (
@@ -16,11 +17,12 @@ from app.db.models import (
     File,
     Printer,
     PrinterStatus,
+    PrintJobState,
     RoutingStrategy,
     User,
 )
 from app.modules.printing import fleet, materials
-from app.schemas.fleet import QueueJobCreate, QueueJobUpdate
+from app.schemas.fleet import BatchCreate, QueueJobCreate, QueueJobUpdate
 from app.schemas.materials import (
     ManualMaterialStateUpdate,
     MaterialSlotWrite,
@@ -227,3 +229,95 @@ class TestRoutingWithToolMap:
         assert blocked is None
         assert chosen.id == right.id
         assert unmapped.id == wrong.id
+
+    @pytest.mark.parametrize("target", [1, 2])
+    def test_one_loaded_slot_does_not_stand_in_for_an_empty_mapped_slot(
+        self, db_session: Session, operator: User, target: int
+    ) -> None:
+        printer = _u1(db_session, operator)
+        _load(db_session, printer, operator, {0: "PETG"})
+        file = a_gcode_artifact(db_session, "Single")
+        build_material_requirement(db_session, file, material_type="PETG")
+
+        with pytest.raises(fleet.FleetError) as error:
+            _enqueue(db_session, operator, file, printer, [target])
+        confirmed = _enqueue(
+            db_session,
+            operator,
+            file,
+            printer,
+            [target],
+            CompatibilityPolicy.ALLOW_MISMATCH,
+        )
+
+        assert error.value.code == MISMATCH
+        assert confirmed.printer_id == printer.id
+
+    def test_the_only_loaded_slot_is_accepted_when_it_is_the_mapped_one(
+        self, db_session: Session, operator: User
+    ) -> None:
+        printer = _u1(db_session, operator)
+        _load(db_session, printer, operator, {3: "PETG"})
+        file = a_gcode_artifact(db_session, "Single")
+        build_material_requirement(db_session, file, material_type="PETG")
+
+        job = _enqueue(db_session, operator, file, printer, [3])
+
+        assert job.printer_id == printer.id
+
+
+class TestRetryWithToolMap:
+    @pytest.mark.parametrize(
+        ("tool_map", "blocked"), [([1, 3], None), ([0, 1], MISMATCH)]
+    )
+    def test_a_retry_is_judged_against_the_mapped_slots(
+        self,
+        db_session: Session,
+        operator: User,
+        tool_map: list[int],
+        blocked: str | None,
+    ) -> None:
+        printer = _u1(db_session, operator)
+        job = build_print_job(
+            db_session,
+            _file(db_session),
+            printer=printer,
+            state=PrintJobState.FAILED,
+            retryable=True,
+            tool_map=tool_map,
+        )
+
+        retried = fleet.retry_queue_job(db_session, int(job.id), operator)
+
+        assert retried.state == PrintJobState.QUEUED
+        assert retried.blocked_reason == blocked
+
+
+class TestBatchWithToolMap:
+    def test_a_batch_cannot_carry_a_tool_map(self) -> None:
+        with pytest.raises(ValidationError) as error:
+            BatchCreate(file_id=1, quantity=1, tool_map=[1, 3])
+
+        assert [(item["type"], item["loc"]) for item in error.value.errors()] == [
+            ("extra_forbidden", ("tool_map",))
+        ]
+
+    def test_a_batch_keeps_the_tool_for_tool_reading(
+        self, db_session: Session, operator: User
+    ) -> None:
+        printer = _u1(db_session, operator)
+        file = _file(db_session)
+
+        with pytest.raises(fleet.FleetError) as error:
+            fleet.create_batch(
+                db_session,
+                BatchCreate(
+                    file_id=int(file.id),
+                    quantity=2,
+                    strategy="manual",
+                    printer_id=int(printer.id),
+                ),
+                operator,
+            )
+
+        assert error.value.code == MISMATCH

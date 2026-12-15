@@ -45,7 +45,13 @@ from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE, ACTIVE_PRINT_ST
 from app.db.scopes import live
 from app.modules.media.sliced_gcode import selected_plate
 from app.modules.printing.failure_categories import clear_failure_category
-from app.modules.printing.feed_fit import Feed, FeedFit, Need, fit_requirements
+from app.modules.printing.feed_fit import (
+    Feed,
+    FeedFit,
+    Need,
+    fit_requirements,
+    physical_tool,
+)
 from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.printer_provider import capabilities_for_provider
 from app.modules.printing.production_costing import finish_job_cost
@@ -245,12 +251,6 @@ def _eligible(
     )
 
 
-def _physical_tool(index: int, tool_map: Sequence[int] | None) -> int:
-    if tool_map is None or not 0 <= index < len(tool_map):
-        return index
-    return tool_map[index]
-
-
 def _compatibility_rank(
     printer: Printer,
     file_id: int | None,
@@ -303,7 +303,7 @@ def _compatibility_rank(
     feed_fit = fit_requirements(
         [
             Need(
-                _physical_tool(row.tool_index, tool_map),
+                physical_tool(row.tool_index, tool_map),
                 row.material_type,
                 row.color_hex,
             )
@@ -317,6 +317,9 @@ def _compatibility_rank(
             and row.material_type
             and row.material_type.strip()
         ],
+        mapped_tool_keys=None
+        if tool_map is None
+        else {row.tool_key for row in effective if row.tool_key},
     )
     short = bool(feed_fit.short_types)
     if (
