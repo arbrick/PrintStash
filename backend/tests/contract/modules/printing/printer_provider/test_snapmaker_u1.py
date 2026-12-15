@@ -234,6 +234,67 @@ class TestSend:
         assert _after_upload(u1)[4:] == [START, *map_lines(IDENTITY)]
         assert u1.map() == IDENTITY
 
+    @pytest.mark.parametrize("fault", [{}, {"busy_start_400": True}])
+    def test_a_start_refused_by_a_busy_printer_leaves_the_other_print_alone(
+        self, u1: MockU1, fault: dict
+    ) -> None:
+        u1.fault(busy_at_start=True, **fault)
+
+        error = _send(u1)
+
+        assert isinstance(error, ProviderError)
+        assert isinstance(error.__cause__, MoonrakerHTTPError)
+        if not fault:
+            assert error.__cause__.status == 200
+            assert "not ready to start a new print job" in str(error.__cause__)
+        assert u1.events().count(START) == 1
+        assert [line for line, _ok in u1.writes()] == map_lines([2, 0, 1, 3])
+        assert u1.map() == [2, 0, 1, 3]
+        assert u1.state()["filename"] == "other_client.gcode"
+
+    def test_an_idle_printer_answering_with_the_error_body_is_reset(
+        self, u1: MockU1, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def refuse(self, *args, **kwargs):
+            if args[1] == "/printer/print/start":
+                return {"result": {"state": "error", "message": "Not ready"}}
+            return await original(self, *args, **kwargs)
+
+        from printstash_core.printers.moonraker import MoonrakerClient
+
+        original = MoonrakerClient._request
+        monkeypatch.setattr(MoonrakerClient, "_request", refuse)
+
+        error = _send(u1)
+
+        assert isinstance(error, ProviderError)
+        assert "Not ready" in str(error.__cause__)
+        assert START not in u1.events()
+        assert u1.writes()[4:] == [(line, True) for line in map_lines(IDENTITY)]
+        assert u1.map() == IDENTITY
+
+    def test_a_different_file_after_an_accepted_start_is_a_rejection(
+        self, u1: MockU1
+    ) -> None:
+        u1.fault(other_client_at_start=True)
+
+        error = _send(u1)
+
+        assert isinstance(error, ProviderError)
+        assert isinstance(error.__cause__, MoonrakerHTTPError)
+        assert u1.events().count(START) == 1
+        assert [line for line, _ok in u1.writes()] == map_lines([2, 0, 1, 3])
+        assert u1.map() == [2, 0, 1, 3]
+
+    def test_the_mapped_success_path_still_verifies_the_first_four_entries(
+        self, u1: MockU1
+    ) -> None:
+        assert _send(u1) is None
+
+        assert u1.state()["filename"] == NAME
+        assert u1.map() == [2, 0, 1, 3]
+        assert [line for line, _ok in u1.writes()] == map_lines([2, 0, 1, 3])
+
     @pytest.mark.parametrize(
         ("fault", "printing"), [("drop_start_response", True), ("start_500", False)]
     )

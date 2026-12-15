@@ -49,6 +49,32 @@ _UNKNOWN_COLOR = "#9CA3AF"
 _DEFINITE_REJECTIONS = frozenset({400, 404, 409})
 _STARTED_STATES = frozenset({"printing", "paused", "complete", "cancelled", "error"})
 _RESETTABLE_STATES = IDLE_PRINT_STATES | {"error"}
+# Complete/cancelled/error may still name the previous print, so only a live
+# print proves whose file is running.
+_OWNED_CHECK_STATES = frozenset({"printing", "paused"})
+
+
+class _StartRejected(MoonrakerHTTPError):
+    """A 2xx answer or a foreign print that means the start definitely failed."""
+
+
+def start_rejection(receipt: object) -> str | None:
+    """The printer's message when ``receipt`` is the U1's 200 error answer."""
+
+    result = receipt.get("result") if isinstance(receipt, Mapping) else None
+    if isinstance(result, Mapping) and result.get("state") == "error":
+        return str(result.get("message") or "print start rejected")
+    return None
+
+
+def foreign_print(status: Mapping[str, Any], remote_filename: str) -> bool:
+    """True when a live print reports a file other than ``remote_filename``."""
+
+    stats = status_object(status, "print_stats")
+    if print_state(status) not in _OWNED_CHECK_STATES:
+        return False
+    filename = stats.get("filename")
+    return bool(filename) and filename != remote_filename
 
 
 def _material_tools() -> list[dict[str, str]]:
@@ -269,7 +295,19 @@ class SnapmakerU1Client(MoonrakerClient):
                 if exc.status in _DEFINITE_REJECTIONS:
                     await self._reset_unlocked()
                 raise
-            await self._await_started_unlocked()
+            message = start_rejection(receipt)
+            if message is not None:
+                await self._reset_unlocked()
+                raise _StartRejected(
+                    f"print start rejected: {message}",
+                    status=200,
+                    body_excerpt=message[:200],
+                )
+            try:
+                await self._await_started_unlocked(remote_filename)
+            except _StartRejected:
+                await self._reset_unlocked()
+                raise
             return receipt
 
     async def reset_tool_map(self) -> None:
@@ -351,18 +389,32 @@ class SnapmakerU1Client(MoonrakerClient):
             except Exception as exc:  # noqa: BLE001 - try every entry
                 self._logger.warning("tool map reset entry %d failed: %s", tool, exc)
 
-    async def _await_started_unlocked(self) -> None:
+    async def _await_started_unlocked(self, remote_filename: str) -> None:
         # Firmware may report standby briefly; releasing the lock then would let
         # a second sender rewrite the map under the running print.
         try:
             async with asyncio.timeout(self.start_poll_timeout):
                 while True:
                     try:
-                        state = print_state(await self._status_unlocked())
+                        status = await self._status_unlocked()
                     except MoonrakerError:
-                        state = ""
+                        status = {}
+                    state = print_state(status)
                     if state in _STARTED_STATES:
+                        self._check_started_file(status, remote_filename)
                         return
                     await asyncio.sleep(self.start_poll_interval)
         except TimeoutError:
             self._logger.warning("print accepted but not yet reported as printing")
+
+    def _check_started_file(
+        self, status: Mapping[str, Any], remote_filename: str
+    ) -> None:
+        if foreign_print(status, remote_filename):
+            raise _StartRejected(
+                "print start rejected: another print is running",
+                status=200,
+                body_excerpt="foreign print",
+            )
+        if not status_object(status, "print_stats").get("filename"):
+            self._logger.warning("print state has no filename; ownership unchecked")
