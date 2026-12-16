@@ -21,6 +21,7 @@
   --primary-foreground: #ffffff;
   --primary-soft: rgb(37 99 235 / 0.4);
   --border: #d8e1eb;
+  --input: #8190a3;
   --ring: #2563eb;
   --success: #15803d;
   --success-soft: #f0fdf4;
@@ -48,8 +49,15 @@
   --popup-strong: 650;
   --control-height: 36px;
   --gallery-thumbnail-width: 68px;
+  /* The app's motion tokens (DESIGN.md → Motion). Never type a raw timing. */
   --duration-press: 150ms;
+  --duration-fast: 200ms;
+  --duration-slow: 300ms;
+  --duration-library-enter: 240ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-library-enter: cubic-bezier(0.2, 0.6, 0.35, 1);
+  --scale-content-enter: 0.98;
+  --opacity-content-enter: 0.55;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -68,6 +76,7 @@
     --accent-foreground: #bfdbfe;
     --primary-soft: rgb(96 165 250 / 0.4);
     --border: #2a3b50;
+    --input: #697b92;
     --ring: #60a5fa;
     --success: #4ade80;
     --success-soft: #10261a;

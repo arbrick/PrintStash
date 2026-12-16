@@ -34,6 +34,8 @@ from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.core.config import _overlay
+from app.core.errors import OperationError
+from app.core.time import utcnow
 from app.db.models import (
     File,
     FileType,
@@ -54,6 +56,7 @@ from app.modules.library import provenance
 from app.modules.storage.storage_backend.contracts import StorageConfigurationError
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from app.modules.storage.storage_backend.runtime import get_backend
+from tests._statements import StatementLog
 from tests.factories import (
     build_external_library,
     build_file,
@@ -114,7 +117,7 @@ class TestPersistArtifact:
     ) -> None:
         nas = tmp_path / "nas"
         nas.mkdir()
-        library = build_external_library(db_session, nas)
+        library = build_external_library(db_session, nas, writeback_enabled=True)
         staged = _staged(tmp_path)
         original = staged.read_bytes()
         destination = nas / "bracket.stl"
@@ -192,12 +195,12 @@ class TestPersistArtifact:
         dedup_hash = "c" * 64
         real_ensure = storage_mod.ensure_unique_slug
 
-        def _insert_the_winner(base_slug, exists):
+        def _insert_the_winner(base_slug, exists, **options):
             # Runs after resolve_or_create_model's SELECT found nothing and before
             # its INSERT lands — exactly the window the race lives in.
             with get_session_factory().session() as other:
                 build_model(other, name="Winner", slug="winner", hash=dedup_hash)
-            return real_ensure(base_slug, exists)
+            return real_ensure(base_slug, exists, **options)
 
         monkeypatch.setattr(ingestion.storage, "ensure_unique_slug", _insert_the_winner)
 
@@ -211,6 +214,125 @@ class TestPersistArtifact:
             len(db_session.exec(select(Model).where(Model.hash == dedup_hash)).all())
             == 1
         )
+
+
+class TestIndexedInPlace:
+    """A file indexed where it lies publishes nothing.
+
+    Its version is reserved in the transaction that records its row, not in
+    one of its own before a publication that never happens: a scan pays one
+    write transaction per file instead of two, and a file that fails to
+    record leaves no gap in its Model's versions.
+    """
+
+    def _indexed(self, db_session: Session, tmp_path: Path, staged: Path):
+        library = build_external_library(db_session, tmp_path)
+        return ingestion.ExternalIndexed(
+            str(staged),
+            library.id,
+            source_key=staged.name,
+            verified_at=utcnow(),
+        )
+
+    def test_a_failed_record_consumes_no_version(
+        self,
+        db_session: Session,
+        storage,
+        model: Model,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        staged = _staged(tmp_path)
+        destination = self._indexed(db_session, tmp_path, staged)
+        before = model.next_file_version
+
+        def _boom(*_args, **_kwargs):
+            raise RuntimeError("metadata boom")
+
+        _boom.model_fields = ingestion.Metadata.model_fields
+        monkeypatch.setattr(ingestion, "Metadata", _boom)
+        with pytest.raises(RuntimeError, match="metadata boom"):
+            _persist(db_session, model, staged, destination=destination)
+
+        db_session.rollback()
+        db_session.refresh(model)
+        assert model.next_file_version == before
+
+    def test_reserves_its_version_with_its_row(
+        self, db_session: Session, storage, model: Model, tmp_path: Path
+    ) -> None:
+        staged = _staged(tmp_path)
+        destination = self._indexed(db_session, tmp_path, staged)
+        events: list[str] = []
+
+        def statement(_conn, _cursor, sql, *_rest) -> None:
+            if "next_file_version" in sql and sql.lstrip().upper().startswith("UPDATE"):
+                events.append("reserve")
+            elif sql.lstrip().upper().startswith("INSERT INTO FILES"):
+                events.append("record")
+
+        def commit(_conn) -> None:
+            events.append("commit")
+
+        event.listen(Engine, "before_cursor_execute", statement)
+        event.listen(Engine, "commit", commit)
+        try:
+            _persist(db_session, model, staged, destination=destination)
+        finally:
+            event.remove(Engine, "before_cursor_execute", statement)
+            event.remove(Engine, "commit", commit)
+
+        reserved, recorded = events.index("reserve"), events.index("record")
+        assert "commit" not in events[reserved:recorded]
+
+
+class TestModelSlugs:
+    """Slugs for libraries where thousands of files share a stem (#633).
+
+    A miniature pack names a part "Base" in every folder. Each new Model
+    probed one candidate slug per statement, so the nth "Base" cost n
+    statements and a 16,000-file scan ran for hours.
+    """
+
+    def test_takes_the_first_free_suffix(self, db_session: Session) -> None:
+        for slug in ("base", "base-2", "base-4"):
+            build_model(db_session, name="Base", slug=slug)
+
+        assert ingestion.unique_model_slug(db_session, "Base") == "base-3"
+
+    def test_ignores_a_longer_slug_that_shares_the_prefix(
+        self, db_session: Session
+    ) -> None:
+        build_model(db_session, name="Base Plate", slug="base-plate")
+
+        assert ingestion.unique_model_slug(db_session, "Base") == "base"
+
+    def test_reads_the_taken_slugs_in_one_statement(self, db_session: Session) -> None:
+        for index in range(1, 40):
+            build_model(
+                db_session, name="Base", slug="base" if index == 1 else f"base-{index}"
+            )
+
+        with StatementLog().recording() as log:
+            slug = ingestion.unique_model_slug(db_session, "Base")
+
+        assert (slug, log.count) == ("base-40", 1)
+
+    def test_keeps_a_suffixed_long_slug_within_its_column(
+        self, db_session: Session
+    ) -> None:
+        name = "n" * 255
+        build_model(db_session, name=name, slug="n" * 255)
+
+        assert len(ingestion.unique_model_slug(db_session, name)) == 255
+
+    def test_refuses_a_model_name_longer_than_its_column(
+        self, db_session: Session
+    ) -> None:
+        with pytest.raises(OperationError, match="model_name_too_long"):
+            ingestion.resolve_or_create_model(
+                db_session, dedup_hash="f" * 64, model_name="n" * 256
+            )
 
 
 class TestReserveNextVersion:

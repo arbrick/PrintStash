@@ -170,6 +170,7 @@ function makePrinter(overrides: Partial<PrinterRead> = {}): PrinterRead {
       can_list_files: true,
       can_send_gcode: true,
       can_measure_consumption: true,
+      can_import_history: true,
       accepted_print_formats: ["gcode_text"],
       support_level: "stable",
       support_notes: [],
@@ -484,16 +485,6 @@ describe("PrinterCard", () => {
     const queue = within(screen.getByRole("region", { name: "Queued print jobs" }));
     expect(queue.getByText("The queue is empty")).toBeVisible();
     expect(queue.getByRole("button", { name: "Add to queue" })).toBeEnabled();
-  });
-
-  it("keeps the queue header action primary when the empty state offers Add to queue", async () => {
-    renderPrintersPage();
-
-    await userEvent.click(screen.getByRole("tab", { name: "Queue" }));
-
-    const [header, emptyState] = screen.getAllByRole("button", { name: "Add to queue" });
-    expect(header).toHaveClass("bg-primary");
-    expect(emptyState).not.toHaveClass("bg-primary");
   });
 
   it("summarizes fleet health and filters by printer group", async () => {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app.modules.library.taxonomy import parse_tag_input
+from tests.factories.library import build_collection, build_tag
 
 
 class TestParseTagInput:
@@ -116,6 +117,111 @@ class TestResolveCollections:
         assert revived is not None
         assert revived.id == cat.id
         assert revived.deleted_at is None
+
+
+class TestConcurrentCreation:
+    """Two imports creating the same new collection or tag at once (benchmark C).
+
+    The other writer commits between this writer's lookup and its insert, so
+    the insert meets the unique index. The loser must adopt the winner's row
+    instead of failing its import.
+    """
+
+    @staticmethod
+    def _commit_first_from_another_session(session, row_for) -> None:
+        from sqlalchemy import event
+
+        from app.db.session import get_session_factory
+
+        @event.listens_for(session, "before_flush", once=True)
+        def _other_writer_wins(*_args) -> None:
+            with get_session_factory().session() as other:
+                row_for(other)
+
+    def test_collection_adopts_the_row_another_writer_created(
+        self, threaded_hub_db
+    ) -> None:
+        from sqlmodel import func, select
+
+        from app.db.models import Collection
+        from app.db.session import get_session_factory
+        from app.modules.library.taxonomy import resolve_or_create_collection
+
+        with get_session_factory().session() as session:
+            self._commit_first_from_another_session(
+                session,
+                lambda other: build_collection(other, "Brackets"),
+            )
+            resolved = resolve_or_create_collection(session, "Brackets")
+
+            assert resolved is not None
+            assert resolved.path == "brackets"
+            count = session.exec(
+                select(func.count()).where(Collection.path == "brackets")
+            ).one()
+            assert count == 1
+
+    def test_collection_in_transaction_adopts_the_row_another_writer_created(
+        self, threaded_hub_db
+    ) -> None:
+        from sqlmodel import func, select
+
+        from app.db.models import Collection
+        from app.db.session import get_session_factory
+        from app.modules.library.taxonomy import (
+            resolve_or_create_collection_in_transaction,
+        )
+
+        with get_session_factory().session() as session:
+            self._commit_first_from_another_session(
+                session,
+                lambda other: build_collection(other, "Brackets"),
+            )
+            resolved = resolve_or_create_collection_in_transaction(session, "Brackets")
+            session.commit()
+
+            assert resolved is not None
+            count = session.exec(
+                select(func.count()).where(Collection.path == "brackets")
+            ).one()
+            assert count == 1
+
+    def test_tag_in_transaction_adopts_the_row_another_writer_created(
+        self, threaded_hub_db
+    ) -> None:
+        from sqlmodel import func, select
+
+        from app.db.models import Tag
+        from app.db.session import get_session_factory
+        from app.modules.library.taxonomy import resolve_or_create_tags_in_transaction
+
+        with get_session_factory().session() as session:
+            self._commit_first_from_another_session(
+                session, lambda other: build_tag(other, "PLA")
+            )
+            resolved = resolve_or_create_tags_in_transaction(session, ["PLA"])
+            session.commit()
+
+            assert [tag.slug for tag in resolved] == ["pla"]
+            count = session.exec(select(func.count()).where(Tag.slug == "pla")).one()
+            assert count == 1
+
+    def test_tag_adopts_the_row_another_writer_created(self, threaded_hub_db) -> None:
+        from sqlmodel import func, select
+
+        from app.db.models import Tag
+        from app.db.session import get_session_factory
+        from app.modules.library.taxonomy import resolve_or_create_tags
+
+        with get_session_factory().session() as session:
+            self._commit_first_from_another_session(
+                session, lambda other: build_tag(other, "PLA")
+            )
+            resolved = resolve_or_create_tags(session, ["PLA"])
+
+            assert [tag.slug for tag in resolved] == ["pla"]
+            count = session.exec(select(func.count()).where(Tag.slug == "pla")).one()
+            assert count == 1
 
 
 class TestResolveCollectionInTransaction:
@@ -240,3 +346,99 @@ class TestListTagsService:
         names = [t.name for t in tags]
         assert names == sorted(names)
         assert {"z-tag", "a-tag"}.issubset(set(names))
+
+
+class TestCollectionTextLimits:
+    """Folder names and trees PostgreSQL holds the same way SQLite does (#633)."""
+
+    def test_keeps_a_long_folder_name_whole(self, db_session) -> None:
+        from app.modules.library.taxonomy import resolve_or_create_mirrored_collection
+
+        name = "Dragon Hunters of the Shattered Isles " * 6
+
+        collection = resolve_or_create_mirrored_collection(db_session, name)
+
+        assert collection is not None and collection.name == name
+
+    def test_cuts_a_long_folder_slug_to_its_column(self, db_session) -> None:
+        from app.modules.library.taxonomy import resolve_or_create_mirrored_collection
+
+        collection = resolve_or_create_mirrored_collection(db_session, "x" * 200)
+
+        assert collection is not None and len(collection.slug) == 128
+
+    def test_keeps_long_sibling_folders_with_a_shared_prefix_apart(
+        self, db_session
+    ) -> None:
+        from app.modules.library.taxonomy import resolve_or_create_mirrored_collection
+
+        shared = "Loot Studios Monthly Release " * 6
+        first = resolve_or_create_mirrored_collection(db_session, shared + "January")
+        second = resolve_or_create_mirrored_collection(db_session, shared + "February")
+
+        assert first is not None and second is not None and first.path != second.path
+
+    def test_slug_paths_resolve_the_same_long_folder_to_one_row(
+        self, db_session
+    ) -> None:
+        from app.modules.library.taxonomy import resolve_or_create_collection
+
+        name = "Heroes and Champions of the Drowned Kingdom " * 4
+        first = resolve_or_create_collection(db_session, f"{name}/{name}")
+        second = resolve_or_create_collection(db_session, f"{name}/{name}")
+
+        assert first is not None and second is not None and first.id == second.id
+
+    def test_refuses_a_folder_name_longer_than_a_file_system_allows(
+        self, db_session
+    ) -> None:
+        import pytest
+
+        from app.core.errors import OperationError
+        from app.modules.library.taxonomy import resolve_or_create_mirrored_collection
+
+        with pytest.raises(OperationError, match="collection_name_too_long"):
+            resolve_or_create_mirrored_collection(db_session, "n" * 256)
+
+    def test_refuses_a_tree_deeper_than_the_path_column(self, db_session) -> None:
+        import pytest
+
+        from app.core.errors import OperationError
+        from app.modules.library.taxonomy import resolve_or_create_collection
+
+        deep = "/".join(f"{index:02d}" + "d" * 200 for index in range(20))
+
+        with pytest.raises(OperationError, match="collection_path_too_long"):
+            resolve_or_create_collection(db_session, deep)
+
+    def test_a_refused_tree_creates_no_partial_path(self, db_session) -> None:
+        import pytest
+        from sqlmodel import select
+
+        from app.core.errors import OperationError
+        from app.db.models import Collection
+        from app.modules.library.taxonomy import resolve_or_create_collection
+
+        deep = "/".join(f"{index:02d}" + "d" * 200 for index in range(20))
+
+        with pytest.raises(OperationError):
+            resolve_or_create_collection(db_session, deep)
+        assert db_session.exec(select(Collection)).all() == []
+
+
+class TestTagTextLimits:
+    def test_keeps_a_tag_name_up_to_its_column(self, db_session) -> None:
+        from app.modules.library.taxonomy import resolve_or_create_tags
+
+        (tag,) = resolve_or_create_tags(db_session, ["t" * 255])
+
+        assert len(tag.name) == 255
+
+    def test_refuses_a_tag_name_longer_than_its_column(self, db_session) -> None:
+        import pytest
+
+        from app.core.errors import OperationError
+        from app.modules.library.taxonomy import resolve_or_create_tags_in_transaction
+
+        with pytest.raises(OperationError, match="tag_name_too_long"):
+            resolve_or_create_tags_in_transaction(db_session, ["t" * 256])

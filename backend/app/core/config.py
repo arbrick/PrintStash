@@ -11,6 +11,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal
 
+from printstash_core.mesh.preview_profile import ThumbnailSupersample
 from printstash_core.mesh.similarity.budgets import MAX_ANALYSIS_FACES
 from pydantic import (
     Field,
@@ -23,6 +24,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.host_cpus import default_native_jobs
 from app.core.telemetry_retention import MAX_DAYS, RetentionText
+from app.core.telemetry_sampling import DEFAULT_TELEMETRY_INTERVAL, TelemetryInterval
 
 # ---------------------------------------------------------------------------
 # Shared overlay dict — written by runtime_config, read by ConfigResolver.
@@ -227,7 +229,6 @@ class Settings(BaseSettings):
     # Keep slow file commands and engine hints off the general request limiter.
     api_command_concurrency: int = Field(default=8, ge=1, le=128)
     max_upload_mb: int = Field(default=512, gt=0)
-    portable_manifest_max_mb: int = Field(default=128, gt=0)
     staging_max_pending: int = Field(default=32, gt=0)
     staging_max_active_per_user: int = Field(default=4, gt=0)
     staging_max_gb: int = Field(default=4, gt=0)
@@ -245,6 +246,7 @@ class Settings(BaseSettings):
     api_runs_jobs: bool = True
     analytics_url: SecretStr = SecretStr("")
     analytics_telemetry_enabled: bool = False
+    analytics_telemetry_interval: TelemetryInterval = DEFAULT_TELEMETRY_INTERVAL
     analytics_telemetry_retention: RetentionText | None = None
     analytics_telemetry_retention_days: int = Field(default=90, ge=1, le=MAX_DAYS)
     executor_id: str | None = Field(default=None, min_length=1, max_length=128)
@@ -316,12 +318,15 @@ class Settings(BaseSettings):
     jobs_notify_rate_per_minute: int = Field(default=30, ge=1, le=6000)
     jobs_printing_concurrency: int = Field(default=1, ge=1, le=16)
     jobs_maintenance_concurrency: int = Field(default=1, ge=1, le=16)
+    # Short scheduled upkeep (telemetry samples and summaries, Job housekeeping)
+    # has its own lane, so a long scan or backup on the maintenance lane never
+    # holds a sample back.
+    jobs_periodic_concurrency: int = Field(default=1, ge=1, le=16)
     # AI Search: projection and indexing, captions, and sparse expansion each
     # have their own lane, so a slow caption never holds indexing back.
     jobs_search_concurrency: int = Field(default=1, ge=1, le=16)
     jobs_captions_concurrency: int = Field(default=1, ge=1, le=16)
     jobs_expansion_concurrency: int = Field(default=1, ge=1, le=16)
-    media_worker_timeout_seconds: int = Field(default=180, gt=0)
     # Best-effort archive ceiling for files recovered from a Bambu printer's
     # short-lived FTPS cache. Zero disables automatic external-job capture.
     bambu_external_capture_max_mb: int = Field(default=256, ge=0)
@@ -409,6 +414,9 @@ class Settings(BaseSettings):
     # aspect ratio. The Settings UI offers bounded presets so higher fidelity is
     # an explicit CPU/RAM/storage tradeoff on self-hosted machines.
     model_thumbnail_width: int = Field(default=640, ge=320, le=1280)
+    # Supersampling of generated studio covers up to 640 px wide; 1280 px
+    # covers keep 1×. Lower factors render faster with softer edges.
+    model_thumbnail_supersample: ThumbnailSupersample = ThumbnailSupersample.X2
 
     # Similar Models remains opt-in. Its geometry budget is bounded by the
     # renderer's adaptive budget and the descriptor implementation's own cap.
@@ -543,6 +551,14 @@ class Settings(BaseSettings):
     max_archive_central_directory_mb: int = Field(default=32, gt=0)
     max_archive_depth: int = Field(default=32, gt=0)
     max_archive_path_bytes: int = Field(default=1024, gt=0)
+    # Archive layers opened, the uploaded or scanned archive being layer 1: an
+    # archive inside it is layer 2. Folder depth inside one archive is the
+    # separate ``max_archive_depth``. Entry and size limits above also bound
+    # all opened layers together.
+    max_archive_layers: int = Field(default=3, ge=1, le=8)
+    # An inner archive inflating to more than this many times its own size is
+    # skipped once it holds over 1 MiB of files.
+    max_archive_compression_ratio: int = Field(default=200, gt=0)
 
     # Deprecated compatibility input. MakerWorld files are transferred by the
     # browser extension and this value is never used for network requests.
@@ -563,7 +579,7 @@ class Settings(BaseSettings):
     backup_s3_secret_key: str = ""
 
     app_name: str = "PrintStash"
-    app_version: str = "0.16.0"
+    app_version: str = "0.17.1"
 
     @field_validator("max_render_jobs", mode="before")
     @classmethod

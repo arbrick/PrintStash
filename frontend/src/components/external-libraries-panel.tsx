@@ -14,6 +14,7 @@ import {
 } from "@/components/settings-card";
 import { Switch } from "@/components/ui/switch";
 import { describeSourceLocation } from "@/lib/library-source-location";
+import { ARCHIVE_SKIP_REASONS, isArchiveSkipReason } from "@/lib/archive-skip-reasons";
 import {
   REMOTE_STORAGE_KINDS,
   isLibrarySourceKind,
@@ -21,17 +22,19 @@ import {
 } from "@/lib/storage-transports";
 import { Link } from "@/lib/link";
 import { currentLocale } from "@/lib/locale";
-import { uiText } from "@/lib/locale";
+import { uiMessage, uiText, type MessageDescriptor } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Plus, RefreshCw } from "lucide-react";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Modal } from "@/components/ui/modal";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   defaultLibrarySourcesApi,
+  librarySourceKeys,
   librarySourcesOptions,
   useLibrarySourceCommand,
+  type LibrarySources,
   type LibrarySourcesApi,
 } from "@/lib/queries/settings-library-sources";
 import { vaultConfigOptions, useVaultConfigCommand } from "@/lib/queries/settings-config";
@@ -41,7 +44,7 @@ import { onAuthChange } from "@/lib/auth-store";
 import { captureEditingBase } from "@/lib/api/editing";
 import type { VaultConfigRead } from "@/types";
 import { getSessionVersion } from "@/lib/session-transport";
-import { parseApiError, userMessage } from "@/lib/errors";
+import { parseApiError, userMessage, type ApiError } from "@/lib/errors";
 import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -51,6 +54,7 @@ import type {
   ExternalLibrary,
   ExternalLibraryCollectionMode,
   ExternalLibraryCreate,
+  ExternalLibraryScanSummary,
   ExternalLibraryWatchMode,
   LibrarySourceKind,
 } from "@/types";
@@ -177,20 +181,48 @@ function bindingStatus(lib: ExternalLibrary): ExternalLibraryBindingStatus {
       get label() {
         return uiText("Source verified");
       },
-      description: isMounted
-        ? uiText("This mounted root is verified for this PrintStash installation.")
-        : uiText("This remote location is verified through its encrypted connection."),
+      description: !isMounted
+        ? uiText("This remote location is verified through its encrypted connection.")
+        : lib.writeback_enabled
+          ? uiText("This mounted root is verified for this PrintStash installation.")
+          : uiText("This mounted folder is readable. PrintStash never writes into it."),
       tone: "bound",
     };
+  }
+  // A read-only folder carries no marker: it is only ever missing or unreadable.
+  if (!lib.writeback_enabled) {
+    return lib.binding_state === "unreadable"
+      ? {
+          get label() {
+            return uiText("Folder unreadable");
+          },
+          get description() {
+            return uiText(
+              "PrintStash cannot read this folder. Scans and watching stay paused and nothing is removed from the catalog until its permissions are fixed.",
+            );
+          },
+          tone: "recovery",
+        }
+      : {
+          get label() {
+            return uiText("Folder unavailable");
+          },
+          get description() {
+            return uiText(
+              "PrintStash cannot find this folder. Scans and watching stay paused and nothing is removed from the catalog until it is mounted again.",
+            );
+          },
+          tone: "recovery",
+        };
   }
   if (lib.binding_state === "unbound") {
     return {
       get label() {
-        return uiText("Needs enrollment");
+        return uiText("Write-back needs enrollment");
       },
       get description() {
         return uiText(
-          "This existing library has no root proof. Scans, watching, and writeback stay paused until you verify and enroll this exact path.",
+          "Write-back is on, but this folder has no root marker. Scans, watching, and write-back stay paused until you verify and enroll this exact path, or switch write-back off.",
         );
       },
       tone: "recovery",
@@ -203,7 +235,7 @@ function bindingStatus(lib: ExternalLibrary): ExternalLibraryBindingStatus {
       },
       get description() {
         return uiText(
-          "The root or its proof is unavailable. Scans, watching, and writeback stay paused until you verify the intended mount and enroll it again.",
+          "The root or its proof is unavailable. Scans, watching, and write-back stay paused until you verify the intended mount and enroll it again, or switch write-back off.",
         );
       },
       tone: "recovery",
@@ -215,7 +247,7 @@ function bindingStatus(lib: ExternalLibrary): ExternalLibraryBindingStatus {
     },
     get description() {
       return uiText(
-        "This root cannot be used safely. Scans, watching, and writeback stay paused; verify the intended mount and resolve the binding problem before continuing.",
+        "This root cannot be used safely for write-back. Scans, watching, and write-back stay paused; verify the intended mount, or switch write-back off to index it read-only.",
       );
     },
     tone: "recovery",
@@ -267,6 +299,45 @@ function ScheduleControl({
         />
       )}
     </div>
+  );
+}
+
+/** What an indexing scan could not open inside the source's archives. */
+function ArchiveSkips({ summary }: { summary: ExternalLibraryScanSummary }) {
+  const counts = Object.entries(summary.archive_skips ?? {}).filter(([, count]) => count > 0);
+  if (counts.length === 0) return null;
+  const total = counts.reduce((sum, [, count]) => sum + count, 0);
+  const sample = summary.archive_skip_sample ?? [];
+  return (
+    <SettingsNotice
+      tone="info"
+      role="status"
+      className="mt-2"
+      title={uiText("{value1} parts of archives were not indexed", { value1: String(total) })}
+    >
+      <p>
+        {counts
+          .map(([reason, count]) =>
+            uiText("{value1}: {value2}", {
+              value1: isArchiveSkipReason(reason) ? uiText(ARCHIVE_SKIP_REASONS[reason]) : reason,
+              value2: String(count),
+            }),
+          )
+          .join(" · ")}
+      </p>
+      {sample.length > 0 && (
+        <ul className="mt-1 font-mono">
+          {sample.map((line) => (
+            <li key={line} className="truncate">
+              {line}
+            </li>
+          ))}
+          {total > sample.length && (
+            <li>{uiText("and {value1} more", { value1: String(total - sample.length) })}</li>
+          )}
+        </ul>
+      )}
+    </SettingsNotice>
   );
 }
 
@@ -383,12 +454,24 @@ function AdminLibrarySourcesPanel({
     session: number;
     readVersion: number;
   } | null>(null);
+  const [approveTarget, setApproveTarget] = useState<{
+    source: ExternalLibrary;
+    expected: number;
+    session: number;
+    readVersion: number;
+  } | null>(null);
+  const client = useQueryClient();
+  function pendingRemovals(id: number): number | null {
+    const latest = client.getQueryData<LibrarySources>(librarySourceKeys.all);
+    if (latest?.kind !== "enabled") return null;
+    return latest.items.find((row) => row.id === id)?.pending_removal_count ?? null;
+  }
   function current(session: number) {
     return live.current && currentAllowed.current && !retired && session === getSessionVersion();
   }
   // Add-library draft.
   const [name, setName] = useState("");
-  const [createError, setCreateError] = useState<string | null>(null);
+  const [createError, setCreateError] = useState<MessageDescriptor | ApiError | null>(null);
   const [rootPath, setRootPath] = useState(initialRootPath);
   const [sourceKind, setSourceKind] = useState<LibrarySourceKind>("mounted");
   const [connectionId, setConnectionId] = useState<number | "">("");
@@ -467,10 +550,10 @@ function AdminLibrarySourcesPanel({
     if (!name.trim() || (sourceKind === "mounted" ? !rootPath.trim() : connectionId === "")) {
       setCreateError(
         !name.trim()
-          ? uiText("Enter a name for this source.")
+          ? uiMessage("Enter a name for this source.")
           : sourceKind === "mounted"
-            ? uiText("Enter the folder path to scan.")
-            : uiText("Choose a compatible remote connection."),
+            ? uiMessage("Enter the folder path to scan.")
+            : uiMessage("Choose a compatible remote connection."),
       );
       return;
     }
@@ -516,7 +599,7 @@ function AdminLibrarySourcesPanel({
       }
       toast.success(uiText("Library source added."));
     } catch (error) {
-      if (current(session)) setCreateError(userMessage(error));
+      if (current(session)) setCreateError(parseApiError(error));
     }
   }
   async function handleScan(lib: ExternalLibrary) {
@@ -527,13 +610,66 @@ function AdminLibrarySourcesPanel({
         session,
         kind: "scan",
         id: lib.id,
-        title: uiText("Scan {value1}", { value1: lib.name }),
+        title: uiMessage("Scan {value1}", { value1: lib.name }),
       });
-      if (current(session))
-        toast.success(uiText('Scan complete for "{value1}".', { value1: lib.name }));
+      if (!current(session)) return;
+      const pending = pendingRemovals(lib.id);
+      if (pending !== null)
+        toast.warning(
+          uiText('Scan stopped for "{value1}".', { value1: lib.name }),
+          uiText("{value1} indexed files are missing. Nothing was removed; review them first.", {
+            value1: String(pending),
+          }),
+        );
+      else toast.success(uiText('Scan complete for "{value1}".', { value1: lib.name }));
     } catch (error) {
       if (current(session)) toast.error(error);
     }
+  }
+  async function handleApprove(target: {
+    source: ExternalLibrary;
+    expected: number;
+    session: number;
+  }) {
+    if (!commandsAllowed || busyId !== null || command.blocked) return;
+    try {
+      await command.mutateAsync({
+        session: target.session,
+        kind: "approve",
+        id: target.source.id,
+        expected: target.expected,
+        title: uiMessage("Scan {value1}", { value1: target.source.name }),
+      });
+      if (!current(target.session)) return;
+      setApproveTarget((previous) => (previous === target ? null : previous));
+      const pending = pendingRemovals(target.source.id);
+      if (pending !== null)
+        toast.warning(
+          uiText('Scan stopped for "{value1}".', { value1: target.source.name }),
+          uiText("{value1} indexed files are missing. Nothing was removed; review them first.", {
+            value1: String(pending),
+          }),
+        );
+      else
+        toast.success(
+          uiText('Removed {value1} missing files from "{value2}".', {
+            value1: String(target.expected),
+            value2: target.source.name,
+          }),
+        );
+    } catch (error) {
+      if (current(target.session)) toast.error(error);
+    }
+  }
+  async function handleWritebackOff(lib: ExternalLibrary) {
+    if (!commandsAllowed || busyId !== null || command.blocked) return;
+    const session = getSessionVersion();
+    if ((await handleUpdate(lib, { writeback_enabled: false })) && current(session))
+      toast.success(
+        uiText('"{value1}" is read-only. New revisions of its models are saved to the vault.', {
+          value1: lib.name,
+        }),
+      );
   }
   async function handleToggleEnabled(lib: ExternalLibrary) {
     await handleUpdate(lib, { enabled: !lib.enabled });
@@ -541,8 +677,8 @@ function AdminLibrarySourcesPanel({
   async function handleUpdate(
     lib: ExternalLibrary,
     payload: import("@/types").ExternalLibraryUpdate,
-  ) {
-    if (!commandsAllowed || busyId !== null || command.blocked) return;
+  ): Promise<boolean> {
+    if (!commandsAllowed || busyId !== null || command.blocked) return false;
     const session = getSessionVersion();
     try {
       await command.mutateAsync({
@@ -552,8 +688,10 @@ function AdminLibrarySourcesPanel({
         base: captureEditingBase(lib),
         payload,
       });
+      return true;
     } catch (error) {
       if (current(session)) toast.error(error);
+      return false;
     }
   }
   async function handleEnroll(target: { source: ExternalLibrary; session: number }) {
@@ -566,7 +704,11 @@ function AdminLibrarySourcesPanel({
         root: target.source.root_path,
       });
       if (!current(target.session)) return;
-      toast.success(uiText("Root verified. Rescan to resume indexing."));
+      toast.success(
+        uiText('Write-back is on for "{value1}". New revisions are saved into its folder.', {
+          value1: target.source.name,
+        }),
+      );
       setEnrollTarget((previous) => (previous === target ? null : previous));
     } catch (error) {
       if (current(target.session)) toast.error(error);
@@ -828,6 +970,8 @@ function AdminLibrarySourcesPanel({
                   const s = lib.last_scan_summary;
                   const binding = bindingStatus(lib);
                   const rootBound = lib.binding_state === "bound";
+                  const mounted = (lib.source_kind ?? "mounted") === "mounted";
+                  const pending = lib.pending_removal_count;
                   return (
                     <li key={lib.id} className="settings-list-row items-start">
                       <div className="min-w-0 flex-1 space-y-0.5">
@@ -845,14 +989,21 @@ function AdminLibrarySourcesPanel({
                         </p>
                         <p className="settings-list-meta">
                           {[
-                            (lib.source_kind ?? "mounted") !== "mounted"
+                            !mounted
                               ? uiText("{value1} · remote source · read-only", {
                                   value1: String((lib.source_kind ?? "mounted").toUpperCase()),
                                 })
-                              : null,
+                              : lib.writeback_enabled
+                                ? uiText("Write-back on")
+                                : uiText("Read-only"),
                             lib.collection_mode === "mirror"
                               ? uiText("Mirrors subfolders → collections")
                               : uiText("Single collection"),
+                            lib.archive_mode === "list"
+                              ? uiText("Lists archives")
+                              : lib.archive_mode === "index"
+                                ? uiText("Indexes archives")
+                                : null,
                             describeSchedule(lib.scan_schedule),
                             watchStatus(lib),
                             uiText("Last scan {date}", { date: formatDate(lib.last_scanned_at) }),
@@ -869,6 +1020,14 @@ function AdminLibrarySourcesPanel({
                               {uiText(" updated · ")}
                               {s.removed}
                               {uiText(" removed")}
+                              {s.moved
+                                ? uiText(" · {value1} moved", { value1: String(s.moved) })
+                                : ""}
+                              {s.archives
+                                ? uiText(" · {value1} archives listed", {
+                                    value1: String(s.archives),
+                                  })
+                                : ""}
                               {s.errors.length > 0
                                 ? uiText(" · {value1} errors", {
                                     value1: String(s.errors.length),
@@ -876,7 +1035,9 @@ function AdminLibrarySourcesPanel({
                                 : ""}
                             </p>
                           )}
-                        {lib.last_scan_status === "error" && (
+                        {(lib.last_scan_status === "ok" || lib.last_scan_status === "partial") &&
+                          s && <ArchiveSkips summary={s} />}
+                        {lib.last_scan_status === "error" && pending === null && (
                           <p className="text-xs text-destructive">
                             {s?.error || uiText("Last scan failed")}
                           </p>
@@ -914,6 +1075,57 @@ function AdminLibrarySourcesPanel({
                             <p>{binding.description}</p>
                             {lib.binding_reason && (
                               <p className="font-mono">{lib.binding_reason}</p>
+                            )}
+                          </SettingsNotice>
+                        )}
+                        {pending !== null && (
+                          <SettingsNotice
+                            tone="warning"
+                            role="alert"
+                            className="mt-2"
+                            title={uiText("{value1} indexed files are missing", {
+                              value1: String(pending),
+                            })}
+                            action={
+                              commandsAllowed ? (
+                                <button
+                                  type="button"
+                                  className={BTN_SECONDARY}
+                                  disabled={busy}
+                                  onClick={() =>
+                                    setApproveTarget({
+                                      source: lib,
+                                      expected: pending,
+                                      session: getSessionVersion(),
+                                      readVersion: sources.dataUpdatedAt,
+                                    })
+                                  }
+                                >
+                                  {uiText("Review removals")}
+                                </button>
+                              ) : undefined
+                            }
+                          >
+                            <p>
+                              {uiText(
+                                "The last scan stopped before removing them: more files went missing than a scan removes on its own. Nothing was removed. If the folder is not mounted correctly, fix the mount and scan again.",
+                              )}
+                            </p>
+                            {s?.missing_sample && s.missing_sample.length > 0 && (
+                              <ul className="mt-1 font-mono">
+                                {s.missing_sample.map((key) => (
+                                  <li key={key} className="truncate">
+                                    {key}
+                                  </li>
+                                ))}
+                                {pending > s.missing_sample.length && (
+                                  <li>
+                                    {uiText("and {value1} more", {
+                                      value1: String(pending - s.missing_sample.length),
+                                    })}
+                                  </li>
+                                )}
+                              </ul>
                             )}
                           </SettingsNotice>
                         )}
@@ -977,6 +1189,31 @@ function AdminLibrarySourcesPanel({
                             !commandsAllowed || command.blocked || busyId !== null || !rootBound
                           }
                         />
+                        {mounted && (
+                          <Switch
+                            checked={lib.writeback_enabled}
+                            onChange={() =>
+                              lib.writeback_enabled
+                                ? void handleWritebackOff(lib)
+                                : setEnrollTarget({
+                                    source: lib,
+                                    session: getSessionVersion(),
+                                    readVersion: sources.dataUpdatedAt,
+                                  })
+                            }
+                            label={uiText("Write-back")}
+                            stateLabels={{
+                              on: uiText("Write-back on"),
+                              off: uiText("Write-back off"),
+                            }}
+                            disabled={
+                              !commandsAllowed ||
+                              command.blocked ||
+                              busyId !== null ||
+                              (!lib.writeback_enabled && !lib.root_enrollable)
+                            }
+                          />
+                        )}
                         <button
                           type="button"
                           disabled={
@@ -1088,7 +1325,9 @@ function AdminLibrarySourcesPanel({
               >
                 {createError && (
                   <p role="alert" className="text-xs text-destructive">
-                    {createError}
+                    {"key" in createError
+                      ? t(createError.key, createError.values)
+                      : userMessage(createError)}
                   </p>
                 )}
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -1225,7 +1464,7 @@ function AdminLibrarySourcesPanel({
                   )}{" "}
                   {sourceKind === "mounted"
                     ? uiText(
-                        "Mounted sources support manual and scheduled scans. Local folders can also be watched and may accept create-only write-back.",
+                        "Mounted sources are read-only: PrintStash never writes into the folder, so a read-only (:ro) mount works. Local folders can also be watched. Switch write-back on later to save new revisions into the folder.",
                       )
                     : uiText(
                         "Remote sources use bounded manual or scheduled scans and are always read-only.",
@@ -1264,18 +1503,40 @@ function AdminLibrarySourcesPanel({
             if (busyId === null) setEnrollTarget(null);
           }}
           variant="default"
-          title={uiText("Enroll mounted source root?")}
+          title={uiText("Switch write-back on?")}
           description={
             (enrollTarget
               ? uiText(
-                  "Verify that this exact mounted path belongs to this PrintStash installation before enrolling it: {value1}. This re-enables safe scans, watching, and writeback.",
-                  { value1: String(enrollTarget.source.root_path) },
+                  "New revisions will be saved in the “{value1}” folder instead of the vault. PrintStash adds one small marker file there, so the folder must be writable.",
+                  { value1: enrollTarget.source.name },
                 )
               : "") + (command.error ? `\n\n${userMessage(command.error)}` : "")
           }
-          confirmLabel={uiText("Enroll root")}
+          confirmLabel={uiText("Switch write-back on")}
           busy={enrollTarget !== null && busyId === enrollTarget.source.id}
           onConfirm={() => enrollTarget && handleEnroll(enrollTarget)}
+        />
+      )}
+      {commandsAllowed && (
+        <ConfirmModal
+          open={approveTarget !== null && approveTarget.readVersion === sources.dataUpdatedAt}
+          onClose={() => {
+            if (busyId === null) setApproveTarget(null);
+          }}
+          title={uiText("Remove {value1} missing files from the catalog?", {
+            value1: String(approveTarget?.expected ?? 0),
+          })}
+          description={
+            (approveTarget
+              ? uiText(
+                  'Only approve this if the files were deleted from "{value1}" on purpose. Models left without files move to the trash; nothing in the folder is touched. A full scan applies exactly these removals and stops again if more files are missing by then.',
+                  { value1: approveTarget.source.name },
+                )
+              : "") + (command.error ? `\n\n${userMessage(command.error)}` : "")
+          }
+          confirmLabel={uiText("Approve and scan")}
+          busy={approveTarget !== null && busyId === approveTarget.source.id}
+          onConfirm={() => approveTarget && handleApprove(approveTarget)}
         />
       )}
       {editTarget && (

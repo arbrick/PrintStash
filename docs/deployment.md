@@ -2,8 +2,8 @@
 
 For a new installation, use [docker-compose.yml](../docker-compose.yml). It runs
 PrintStash as one container — web UI and full API, with SQLite and local
-storage. The short file uses the image's built-in defaults; you only add
-settings you need. For every setting, PostgreSQL or S3, see
+storage. The short file uses the image's built-in defaults and rotates the
+container's logs (three files of 10 MB); you only add settings you need. For every setting, PostgreSQL or S3, see
 [Advanced deployment](#advanced-deployment-every-setting-postgresql-and-s3).
 
 ## Install
@@ -318,8 +318,9 @@ Also good to know:
 
 To index an existing library folder, add a mount such as
 `/path/to/library:/library:ro` to the service's existing volume list, then add
-`/library` as a Library source in the app. Remove `:ro` only if you want the app
-to write into that folder.
+`/library` as a Library source in the app. A new source is read-only and writes
+nothing into the folder, so `:ro` is enough. Remove `:ro` only for a source whose
+write-back you switch on, so new revisions are created inside that folder.
 
 ## Upload limits
 
@@ -353,7 +354,9 @@ These defaults apply when the setting is omitted.
 | --- | --- | --- |
 | `VAULT_SETUP_MODE` | `disabled` in the API; `trusted_network` in Compose | How an unconfigured installation gets its first administrator. `trusted_network`: browser registration from the local network. `environment`: created at startup from `VAULT_SETUP_ADMIN_*`; the browser cannot register. `disabled`: no first-run path; use it for an internet-facing installation once set up. Contradicting combinations (credentials without `environment`, or `environment` without valid credentials) keep setup closed and the setup page names the variables to fix. |
 | `VAULT_SETUP_ALLOWED_HOSTS` | Empty | Extra comma-separated hostnames allowed for initial registration. Localhost, private addresses, `.local`, `.localhost`, and `.home.arpa` are already allowed. Tailscale names (`*.ts.net`) and `100.x` addresses must be listed here. |
-| `VAULT_ANALYTICS_URL` | `duckdb:///analytics/prints.duckdb` in the image and basic Compose, empty in advanced Compose and from-source installs | Enable the local projection with a DuckDB file inside `VAULT_DATA_ROOT`. Use one process with `VAULT_PROCESS_ROLE=all` and `VAULT_API_RUNS_JOBS=true`. From-source installs also need `uv sync --extra analytics`. Leave the URL empty for split workers or multiple API replicas. Inspect projection status in `/api/v1/health/details`. Statistics uses the current DuckDB projection and reads the transactional vault while the projection is disabled, pending, or unavailable. |
+| `VAULT_ANALYTICS_URL` | `duckdb:///analytics/prints.duckdb` in the image and basic Compose, empty in advanced Compose and from-source installs | Enable the local projection with a DuckDB file inside `VAULT_DATA_ROOT`. Use one process with `VAULT_PROCESS_ROLE=all` and `VAULT_API_RUNS_JOBS=true`. From-source installs also need `uv sync --extra analytics`. Leave the URL empty for split workers or multiple API replicas. Inspect projection status in `/api/v1/health/details`. DuckDB publishes its x86-64 builds for x86-64-v3 CPUs (Haswell or newer); the amd64 image also carries a build for older CPUs and selects it at startup. A from-source install on an older CPU pauses analytics with the reason `unsupported_cpu`. Statistics uses the current DuckDB projection and reads the transactional vault while the projection is disabled, pending, or unavailable. |
+| `VAULT_ANALYTICS_TELEMETRY_ENABLED` | `true` in basic Compose, `false` elsewhere | Record printer telemetry into the DuckDB projection. An administrator can override it in first-run setup (**Record printer telemetry**) or under **Settings → Maintenance → Printer telemetry sampling**. |
+| `VAULT_ANALYTICS_TELEMETRY_INTERVAL` | `30s` | How often each printer with live status is sampled: `5s`, `15s`, `30s` or `60s`. Each sample is one background Job and one row per printer, so a longer interval stores less and does less idle work. Charts never offer a step shorter than the interval. Overridden by the Settings choice. |
 | `VAULT_ANALYTICS_TELEMETRY_RETENTION` | `90d` | Default retention for printer telemetry. Use `forever` or a duration between `1d` and `3650d`. An administrator can override or restore the default under **Settings → Maintenance → Printer telemetry retention**. Shortening deletes expired readings in the background. |
 | `VAULT_SETUP_ADMIN_USERNAME` | Empty | With `VAULT_SETUP_MODE=environment`, creates the first administrator at startup when the installation has no owner. The administrator then signs in and chooses storage. Used once: it never changes an existing account. See [first use](first-run.md#an-administrator-from-the-deployment). |
 | `VAULT_SETUP_ADMIN_PASSWORD` | Empty | Password for that administrator, at least 8 characters. Required in `environment` mode. Changing it later does not change the account's password. |
@@ -424,12 +427,17 @@ saved value overrides the variable.
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `VAULT_MAX_UPLOAD_MB` | `512` | Per-file upload cap; also adjust `NGINX_CLIENT_MAX_BODY_SIZE` as above. |
-| `VAULT_PORTABLE_MANIFEST_MAX_MB` | `128` | Portable archive manifest cap. |
-| `VAULT_STAGING_MAX_PENDING` | `32` | Pending staging capacity. |
-| `VAULT_STAGING_MAX_ACTIVE_PER_USER` | `4` | Concurrent active staging operations per user. |
+| `VAULT_MAX_ARCHIVE_ENTRIES` | `500` | Files an archive import may hold, counting every opened inner archive. |
+| `VAULT_MAX_ARCHIVE_ENTRY_MB` | `512` | Largest single file inside an archive. |
+| `VAULT_MAX_ARCHIVE_UNCOMPRESSED_MB` | `2048` | Uncompressed size of an archive import, counting every opened inner archive. |
+| `VAULT_MAX_ARCHIVE_DEPTH` | `32` | Folder depth of a path inside an archive, through its inner archives. |
+| `VAULT_MAX_ARCHIVE_PATH_BYTES` | `1024` | Length of a path inside an archive, through its inner archives. |
+| `VAULT_MAX_ARCHIVE_LAYERS` | `3` | Archive layers an archive import opens. The uploaded archive is layer 1 and an archive inside it is layer 2; `1` opens only the upload. From 1 to 8. Raising it never lifts the other archive limits. |
+| `VAULT_MAX_ARCHIVE_COMPRESSION_RATIO` | `200` | An archive inside an upload that expands to more than this many times its own size is skipped, once it holds over 1 MiB. |
+| `VAULT_STAGING_MAX_PENDING` | `32` | Uploads and imports in flight across the instance. A failed or finished import and a Pending Import awaiting review count only toward `VAULT_STAGING_MAX_GB`. |
+| `VAULT_STAGING_MAX_ACTIVE_PER_USER` | `4` | Uploads and imports in flight for one user: being received, queued or running. Failed imports kept for a retry and Pending Imports awaiting review do not count. |
 | `VAULT_STAGING_MAX_GB` | `4` | Staging disk budget. |
 | `VAULT_STAGING_MIN_FREE_GB` | `1` | Minimum free disk space for staging. |
-| `VAULT_MEDIA_WORKER_TIMEOUT_SECONDS` | `180` | Media worker timeout. |
 | `VAULT_SQLITE_SYNCHRONOUS` | `NORMAL` | SQLite durability mode. |
 | `VAULT_SQLITE_POOL_SIZE` | `24` | SQLite connections kept open. Each holds a parsed schema and page cache (a few MiB); one reopened under load costs a schema parse per use. |
 | `VAULT_LOG_LEVEL` | `INFO` | API logging level. |
@@ -475,6 +483,7 @@ to 2% of a core.
 | `VAULT_SHARED_STORAGE` | `false` | Declares that every process mounts the same volumes; required with workers. |
 | `VAULT_MAX_RENDER_JOBS` | one per usable CPU, no more than fit the native memory pool (640 MiB each), 1–8 | Native mesh job slots across processes sharing a local data root. Usable CPUs include the container's CPU limit (`--cpus`, `cpus:`), with positive fractional quotas rounded up to whole CPUs; the pool is `VAULT_MESH_MEMORY_BUDGET_FRACTION` of the detected memory limit. Full-pool memory claims run alone; other claims may overlap within the same budget. It is also the default number of similarity pairs verified at once (one slot shortlisting), unless `VAULT_JOBS_SIMILARITY_CONCURRENCY` is set. An explicit value also limits local AI inference in each process, which otherwise runs one per two CPUs (1–4). Set `1` to render strictly one at a time. Settings → Background work → Worker settings → *Models processed at once* overrides it from the UI, up to what the pool fits, and applies at once; separate worker processes apply it when they restart. |
 | `VAULT_JOBS_INGEST_CONCURRENCY` | `2` | Uploads and imports committed at once. |
+| `VAULT_JOBS_PERIODIC_CONCURRENCY` | `1` | Short scheduled upkeep at once: printer telemetry samples and summaries, and background-work housekeeping. They have their own lane, `periodic`, so a long library scan, backup or audit on the `maintenance` lane does not hold them back. |
 
 Settings → Background work overrides each kind of work's concurrency at runtime,
 for every process. The other `VAULT_JOBS_*` defaults are in
@@ -530,6 +539,19 @@ docker compose pull && docker compose up -d
 
 Read [UPGRADE.md](../UPGRADE.md) and make a backup before updating. Check health
 at `http://localhost:3000/api/v1/health` (use your chosen host/port).
+
+### Reporting an error
+
+When the app reports an unexpected server error, the message ends with
+**Reference: …**. The API log keeps the full traceback under that reference.
+Include the matching entry in a bug report:
+
+```bash
+docker compose logs printstash | grep -A40 'request_id=<reference>'
+```
+
+A message ending in **Error: …** names the code or recorded reason the app has
+no sentence for; quote it as shown.
 
 ### Connecting to printers
 
@@ -622,6 +644,9 @@ staged, and local AI Search models (`/data/ai-models`) are there for workers
 embedding while indexing and for a download wherever its Job runs. A worker
 refuses to start on SQLite or without `VAULT_SHARED_STORAGE=true`, saying why.
 Keep exactly one API container per vault.
+
+A worker waits until the API has finished first-run setup before it binds the
+vault, so workers can be started together with a fresh API.
 
 The engine keeps its own state beside the vault database (SQLite) or in the
 `dbos` schema (PostgreSQL). It is disposable, not part of a backup, and rebuilt

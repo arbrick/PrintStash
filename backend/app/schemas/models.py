@@ -20,6 +20,11 @@ from app.schemas.editing import EditingBase
 from app.schemas.mesh_measurements import VolumeMeasurementRead
 from app.schemas.orca import OrcaContext
 from app.schemas.previews import ModelPreviewRead
+from app.schemas.print_spools import (
+    PlannedSpoolRead,
+    ReportedSpoolRead,
+    SpoolPlanRequest,
+)
 from app.schemas.printers import (
     PrintJobIdentityRead,
     PrintJobReportedMetadataRead,
@@ -158,15 +163,20 @@ class PartGroupWrite(BaseModel):
     options: List[PartOptionWrite] = Field(min_length=1, max_length=100)
 
 
-class PartGroupsReplace(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    groups: List[PartGroupWrite] = Field(max_length=50)
-
-
 class ModelSimilarityRead(BaseModel):
     open_candidates: int = 0
     confirmed: int = 0
+
+
+class ModelLibrarySourceRead(BaseModel):
+    """The Library source a Model's files are indexed from.
+
+    ``writeback_enabled`` false means new revisions and files of the Model are
+    stored in the vault, because the source is read-only.
+    """
+
+    name: str
+    writeback_enabled: bool
 
 
 class ModelRead(EditingBase):
@@ -189,6 +199,9 @@ class ModelRead(EditingBase):
     updated_at: datetime
     files: List[FileRead] = []
     trashed_source_files: List[TrashedSourceFileRead] = []
+    # Set on the detail read while Library sources are on and the Model has an
+    # indexed file; None for a vault-only Model and in list reads.
+    library_source: Optional[ModelLibrarySourceRead] = None
     starred: bool = False
     # Opaque; equal to the `revision` of a later `subscribed` acknowledgement on
     # this Model's channel when no derivative changed in between.
@@ -248,6 +261,11 @@ class ModelPrintJobRead(BaseModel):
     production_cost: JobProductionCost | None = None
     spool_id: Optional[int] = None
     spool_name: Optional[str] = None
+    # The operator's plan and the printer's report for this attempt.
+    planned_spools: list[PlannedSpoolRead]
+    reported_spools: list[ReportedSpoolRead]
+    plate_index: int | None
+    batch_id: int | None
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
     created_at: datetime
@@ -673,7 +691,7 @@ class ModelUpdate(BaseModel):
         return stripped
 
 
-class ManualPrintJobCreate(BaseModel):
+class ManualPrintJobCreate(SpoolPlanRequest):
     model_config = ConfigDict(extra="forbid")
 
     # Either reference a registered printer (`printer_id`) or pass a free-text
@@ -682,9 +700,6 @@ class ManualPrintJobCreate(BaseModel):
     printer_name: Optional[str] = Field(default=None, max_length=128)
     file_id: int
     state: PrintJobState = PrintJobState.COMPLETED
-    spool_id: Optional[int] = None
-    spool_name: Optional[str] = Field(default=None, max_length=256)
-    spool_filament_id: Optional[int] = None
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
     error: Optional[str] = Field(default=None, max_length=1024)

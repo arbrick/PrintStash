@@ -1,8 +1,8 @@
 # PrintStash Vault
 
-Self-hosted 3D printing asset manager: a vault of logical Models backed by
-versioned file artifacts, with slicer metadata, printer presence, and trash
-retention. This file pins the project's domain language.
+Self-hosted 3D printing workspace, from model library to printer: a vault of
+logical Models backed by versioned file artifacts, with slicer metadata,
+printer presence, and trash retention. This file pins the project's domain language.
 
 ## Language
 
@@ -248,10 +248,14 @@ See [Model previews](docs/model-previews.md).
 ### Library sources
 
 **External library**:
-A user-managed mounted folder or read-only S3, WebDAV, or SFTP namespace that
-PrintStash indexes in place. The source remains authoritative; only generated
-thumbnails and metadata are stored by the Vault. Opt-in and OFF by default
-(`SystemConfig.external_libraries_enabled`). Owned by
+A user-managed mounted folder or S3, WebDAV, SFTP or Google Drive namespace
+that PrintStash indexes in place. The source remains authoritative; only
+generated thumbnails and metadata are stored by the Vault. Every source is
+read-only unless **Write-back** is on: PrintStash writes nothing into it, so a
+mounted folder works on a `:ro` mount, and new files of its Models go to the
+Vault. A read-only mounted source is bound by its path only (it must exist and
+be readable); the root marker exists only for write-back. Opt-in and OFF by
+default (`SystemConfig.external_libraries_enabled`). Owned by
 `modules/sources/external_library`. The UI calls these **Library sources**.
 
 **Remote I/O**:
@@ -297,8 +301,14 @@ observations into a database inventory, then process that completed inventory in
 bounded pages. A cursor identifies the inventory and the last committed entry.
 Interrupted incomplete directories restart; completed directories and processing
 pages survive a restart. Indexed observations replace whole-epoch JSON key sets.
-Absence is interpreted only after all inventory pages finish. Empty or unexpectedly
-large removal sets fail closed. A completed scan releases its inventory; abandoned
+Absence is interpreted only after all inventory pages finish. Mounted and remote
+epochs share one absence guard (`modules/sources/absence_guard`): a removal set
+that is the whole index, or larger than `min(25, max(5, indexed ÷ 100))`, fails
+closed, removes nothing and is recorded as `pending_removal_count` with a
+sample. An administrator approves that exact count; the next full epoch applies
+at most that many removals and consumes the approval. Before absence, an absent
+indexed file whose size and SHA-256 match a newly seen path is a move: the
+Artifact follows its new `source_key` instead of being removed. A completed scan releases its inventory; abandoned
 inventories expire after 30 days. Unchanged usable markers retain the weekly hash
 sweep; sources without usable markers are hashed every scan.
 
@@ -314,9 +324,31 @@ the next scan. Restore or explicit Rediscover clears it.
 
 **Write-back**:
 Create-only web uploads or revisions routed into a mounted library folder
-instead of Vault storage (`ingestion.resolve_write_target`). It is disabled for
-S3, WebDAV, and SFTP library sources. Mounted write-back only adds files and
-never overwrites existing bytes.
+instead of Vault storage (`ingestion.resolve_write_target`). Off by default and
+switched on per mounted source (`ExternalLibrary.writeback_enabled`); switching it
+on enrolls the root marker, which every write-back operation and scan then
+verifies. Remote sources never write back. With it off, a Model's new files go to
+the Vault, and an upload that explicitly targets the source is refused
+(`library_source_read_only`). Write-back only adds files and never overwrites
+existing bytes.
+
+**Source archive**:
+An archive file (ZIP, 7z, RAR, tar) found by a scan of an External library
+whose archive mode is `list` or `index` (`ExternalLibrary.archive_mode`). It is
+listed under the collection of its folder and downloaded from the source; it is
+never copied or changed, and it is neither a Model nor an Artifact. Scans own
+the rows in `source_archives`: an archive missing from a completed scan is
+removed. With mode `index` the scan also reads it to index its archive members.
+
+**Archive member**:
+A linked Artifact a scan indexed from inside a Source archive, including from
+archives nested inside it up to the archive layer limit (`archive_members`).
+Its source key is its path with each archive as a folder, and its *chain* names
+it in each layer. Its bytes are extracted on demand and verified, never stored.
+Each archive is reconciled as one unit: re-read only when its signature
+changed, removed as a whole when it vanishes (one absence for the mass-removal
+guard), and followed when it moves. Parts a scan could not open are recorded
+with their reason in `archive_index_skips`.
 
 ### Background work
 

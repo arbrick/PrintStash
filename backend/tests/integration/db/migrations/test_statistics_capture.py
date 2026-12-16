@@ -8,7 +8,7 @@ from app.db.migrate import _alembic_config
 from app.db.models import AnalyticsChange, AnalyticsFactKind
 from app.modules.analytics.duckdb_projection import connect, rebuild_print_projection
 from tests.factories.analytics import build_statistics_vault
-from tests.factories.printers import newer_print_job_columns
+from tests.factories.migration_rows import orm_writable
 
 _PREVIOUS = "d7f8ea80c58d"
 
@@ -20,12 +20,12 @@ class TestStatisticsCaptureMigration:
         command.upgrade(config, _PREVIOUS)
         engine = create_engine(url)
         try:
-            with newer_print_job_columns(engine), Session(engine) as session:
+            with orm_writable(engine), Session(engine) as session:
                 vault = build_statistics_vault(session)
                 job_id, model_id = vault.manual.id, vault.model.id
 
             command.upgrade(config, "dd34304ada5b")
-            with newer_print_job_columns(engine), Session(engine) as session:
+            with orm_writable(engine), Session(engine) as session:
                 assert (
                     session.get_one(
                         AnalyticsChange, (AnalyticsFactKind.PRINT_JOB, job_id)
@@ -34,7 +34,7 @@ class TestStatisticsCaptureMigration:
                 )
             command.upgrade(config, "head")
             projection = tmp_path / "report.duckdb"
-            with newer_print_job_columns(engine), Session(engine) as session:
+            with orm_writable(engine), Session(engine) as session:
                 rebuild_print_projection(session, projection)
 
             with connect(projection) as analytics:
@@ -50,7 +50,7 @@ class TestStatisticsCaptureMigration:
         command.upgrade(config, "dd34304ada5b")
         engine = create_engine(url)
         try:
-            with newer_print_job_columns(engine), Session(engine) as session:
+            with orm_writable(engine), Session(engine) as session:
                 vault = build_statistics_vault(session)
                 job_id, model_id = vault.manual.id, vault.model.id
                 assert (
@@ -59,7 +59,8 @@ class TestStatisticsCaptureMigration:
                 )
 
             command.downgrade(config, _PREVIOUS)
-            with newer_print_job_columns(engine), Session(engine) as session:
+            # Today's model maps columns added after _PREVIOUS.
+            with orm_writable(engine), Session(engine) as session:
                 assert (
                     session.get(AnalyticsChange, (AnalyticsFactKind.MODEL, model_id))
                     is None

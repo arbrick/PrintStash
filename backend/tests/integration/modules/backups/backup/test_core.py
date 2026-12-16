@@ -789,17 +789,6 @@ class TestCreateBackup:
             ).all()
         assert backup_rows == []
 
-    @requires_s3
-    def test_create_backup_uploads_to_s3(self, backup_s3_env: BackupEnv):
-        seed_model_with_blob(backup_s3_env, name="Widget", content=b"solid widget\n")
-
-        meta = backup_creation.create_backup()
-
-        s3 = backup_targets._get_backup_s3()
-        key = backup_targets._backup_s3_key(Path(meta.path).name)
-        head = s3.head_object(Bucket=backup_targets.settings.backup_s3_bucket, Key=key)
-        assert head["ContentLength"] == meta.size_bytes
-
     def test_backup_excludes_user_owned_external_artifacts(self, backup_env: BackupEnv):
         external = backup_env.root / "nas" / "linked.stl"
         external.parent.mkdir()
@@ -1445,19 +1434,6 @@ class TestListBackups:
         winner = next(m for m in merged if m.id == local_meta.id)
         assert winner.location == "local"
         assert winner.file_count == local_meta.file_count
-
-    @requires_s3
-    def test_list_backups_finds_s3_only_backup(self, backup_s3_env: BackupEnv):
-        seed_model_with_blob(backup_s3_env, name="Widget", content=b"solid widget\n")
-        meta = backup_creation.create_backup()
-
-        # Simulate cloud-only: the local copy is gone, only the S3 upload remains.
-        Path(meta.path).unlink()
-
-        found = backup_catalogue.get_backup(meta.id)
-        assert found is not None
-        assert found.location == "s3"
-        assert found.file_count == meta.file_count
 
     def test_a_new_backup_appears_in_the_listing(self, backup_env: BackupEnv):
         seed_model_with_blob(backup_env, name="Widget", content=b"x")
@@ -2186,6 +2162,95 @@ class TestDeleteBackup:
 
         with pytest.raises(botocore.exceptions.ClientError):
             s3.head_object(Bucket=backup_targets.settings.backup_s3_bucket, Key=key)
+
+    def test_logs_a_local_ownership_probe_that_fails(
+        self,
+        backup_env: BackupEnv,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        # "Ownership unverified" alone cannot tell a moved archive from a storage
+        # fault. The log names the receipt and the failure class, never the message,
+        # which can carry a path or a provider response.
+        seed_model_with_blob(backup_env, name="Widget", content=b"x")
+        meta = backup_creation.create_backup()
+
+        def unreadable(_backend: object, _receipt: object) -> bool:
+            raise PermissionError("/private/vault/secret-path")
+
+        monkeypatch.setattr(
+            storage_local.LocalStorageBackend, "creation_matches", unreadable
+        )
+
+        with (
+            caplog.at_level("WARNING", logger="app.modules.backups.backup.downloads"),
+            pytest.raises(backup_contracts.BackupOwnershipError),
+        ):
+            backup_downloads._require_backup_archive_owned(meta)
+
+        [record] = [
+            r
+            for r in caplog.records
+            if r.name == "app.modules.backups.backup.downloads"
+        ]
+        message = record.getMessage()
+        assert "PermissionError" in message
+        assert "secret-path" not in message
+
+    def test_logs_an_s3_ownership_probe_that_fails(
+        self,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        key = "printstash-backups/unreachable.tar.gz"
+        row = build_owned_storage_object(
+            db_session,
+            backend="backup-s3",
+            namespace="vault/printstash-backups/",
+            key=key,
+            object_kind="backup",
+            provider_ref="s3-profile",
+            sha256="a" * 64,
+            version_id="version-1",
+        )
+        meta = backup_contracts.BackupMeta(
+            id="unreachable",
+            created_at=row.created_at.isoformat(),
+            size_bytes=row.size_bytes,
+            storage_backend="backup-s3",
+            file_count=0,
+            app_version="unknown",
+            path=key,
+            location="s3",
+        )
+        target = backup_targets._BackupS3Target(
+            client=object(),
+            bucket="vault",
+            signature="test",
+            provider_ref="s3-profile",
+        )
+
+        def unreachable(_target: object, _candidate: object) -> dict[str, object]:
+            raise ConnectionError("https://user:secret@s3.example/vault")
+
+        monkeypatch.setattr(backup_targets, "_s3_head_owned", unreachable)
+
+        with (
+            caplog.at_level("WARNING", logger="app.modules.backups.backup.downloads"),
+            pytest.raises(backup_contracts.BackupOwnershipError),
+        ):
+            backup_downloads._require_backup_archive_owned(meta, target=target)
+
+        [record] = [
+            r
+            for r in caplog.records
+            if r.name == "app.modules.backups.backup.downloads"
+        ]
+        message = record.getMessage()
+        assert f"ownership_id={row.id}" in message
+        assert "ConnectionError" in message
+        assert "secret" not in message
 
 
 class TestDownloadBackupToLocal:

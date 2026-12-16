@@ -17,7 +17,7 @@ from tests.factories import (
     build_printer,
     build_provenance_source,
 )
-from tests.factories.printers import newer_print_job_columns
+from tests.factories.migration_rows import orm_writable
 
 KEYS = {
     "external_library_checkpoints": ["library_id"],
@@ -121,7 +121,7 @@ class TestPrintHistoryIndexes:
             for stage in ("fresh", "previous", "upgraded"):
                 if stage == "previous":
                     command.downgrade(config, "f495a54a8a1a")
-                    with newer_print_job_columns(engine), Session(engine) as session:
+                    with orm_writable(engine), Session(engine) as session:
                         model = build_model(session)
                         file = build_file(session, model)
                         printer = build_printer(session)
@@ -133,7 +133,7 @@ class TestPrintHistoryIndexes:
                             build_print_job(session, file, printer=printer, state=state)
                 if stage == "upgraded":
                     command.upgrade(config, "head")
-                    with newer_print_job_columns(engine), Session(engine) as session:
+                    with orm_writable(engine), Session(engine) as session:
                         assert session.exec(
                             select(PrintJob.state).order_by(PrintJob.id)
                         ).all() == [

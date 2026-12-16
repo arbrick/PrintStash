@@ -27,7 +27,7 @@ MESH_VERSIONS = {
     "scipy": "1.18.1",
     "trimesh": "5.2.2",
     "pillow": "13.0.0",
-    "lxml": "6.1.3",
+    "lxml": "6.2.1",
 }
 
 
@@ -132,6 +132,7 @@ class TestPythonRuntime:
         assert set(jobs) == {
             "backend",
             "printer-core",
+            "native-kernels",
             "frontend",
             "frontend-tests",
             "browser-smoke",
@@ -142,7 +143,7 @@ class TestPythonRuntime:
         frontend_shards = jobs["frontend-tests"]["strategy"]["matrix"]["shard"]
         assert len(backend_partitions) == 15
         assert frontend_shards == [1, 2]
-        assert len(jobs) - 2 + len(backend_partitions) + len(frontend_shards) == 22
+        assert len(jobs) - 2 + len(backend_partitions) + len(frontend_shards) == 23
 
     @pytest.mark.parametrize(
         "dockerfile",

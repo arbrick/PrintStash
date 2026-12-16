@@ -163,6 +163,7 @@ const initialPrinter = aPrinter({
     can_list_files: true,
     can_send_gcode: true,
     can_measure_consumption: true,
+    can_import_history: true,
     support_level: "stable",
     support_notes: [],
     unsupported_actions: [],
@@ -238,6 +239,7 @@ const printerDiagnostics = {
     can_list_files: true,
     can_send_gcode: true,
     can_measure_consumption: true,
+    can_import_history: true,
   },
   unsupported_actions: [],
   notes: [],
@@ -482,7 +484,39 @@ function artifactUploadStatus(uploadState: "created" | "uploading" | "ingesting"
   };
 }
 
+/** Each test's own Statistics dashboards, as the server would store them. */
+let dashboards: {
+  id: number;
+  name: string;
+  panels: unknown[];
+  created_at: string;
+  updated_at: string;
+}[] = [];
+
+/** The user's overview panels, or null for the default arrangement. */
+let overviewPanels: unknown[] | null = null;
+const DEFAULT_OVERVIEW = [
+  { id: "summary", kind: "summary", printer_id: null, width: 3 },
+  {
+    id: "completed",
+    kind: "trend",
+    measure: "completed_prints",
+    step: "day",
+    chart: "line",
+    printer_id: null,
+    width: 2,
+  },
+  { id: "causes", kind: "failure_causes", printer_id: null, width: 1 },
+  { id: "printers", kind: "printers", width: 3 },
+].map((panel) => ({ ...panel, collection_id: null, material_type: null }));
+
+function overview() {
+  return { panels: overviewPanels ?? DEFAULT_OVERVIEW, customized: overviewPanels !== null };
+}
+
 export function resetMockApiState(): void {
+  dashboards = [];
+  overviewPanels = null;
   collectionEdits.clear();
   printer = { ...initialPrinter };
   configuration = aVaultConfig({ storage_tier: "unguarded" });
@@ -838,9 +872,12 @@ const externalLibrary = {
   watch_mode: "auto",
   fs_kind: "network",
   watch_active: false,
+  writeback_enabled: true,
   binding_state: "bound",
   binding_reason: null,
   root_enrollable: false,
+  pending_removal_count: null,
+  approved_removal_count: null,
   collection_mode: "mirror",
   target_collection_id: null,
   last_scanned_at: now,
@@ -1242,6 +1279,131 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     sendJson(res, []);
     return;
   }
+  if (url.pathname === "/api/v1/analytics/dashboards/overview") {
+    if (req.method === "GET") {
+      sendJson(res, overview());
+      return;
+    }
+    if (req.method === "DELETE") {
+      overviewPanels = null;
+      sendJson(res, overview());
+      return;
+    }
+    let body = "";
+    req.on("data", (chunk) => {
+      body += chunk.toString();
+    });
+    req.on("end", () => {
+      const change: { panels: unknown[] } = JSON.parse(body);
+      overviewPanels = change.panels;
+      sendJson(res, overview());
+    });
+    return;
+  }
+  const dashboardPath = /^\/api\/v1\/analytics\/dashboards(?:\/(\d+))?$/.exec(url.pathname);
+  if (dashboardPath) {
+    const id = dashboardPath[1] === undefined ? null : Number(dashboardPath[1]);
+    if (req.method === "GET" && id === null) {
+      sendJson(res, dashboards);
+      return;
+    }
+    if (req.method === "DELETE" && id !== null) {
+      dashboards = dashboards.filter((entry) => entry.id !== id);
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    let body = "";
+    req.on("data", (chunk) => {
+      body += chunk.toString();
+    });
+    req.on("end", () => {
+      const change: { name?: string; panels?: unknown[] } = JSON.parse(body);
+      const now = new Date().toISOString();
+      if (id === null) {
+        const created = {
+          id: dashboards.length + 1,
+          name: change.name ?? "",
+          panels: change.panels ?? [],
+          created_at: now,
+          updated_at: now,
+        };
+        dashboards = [...dashboards, created];
+        sendJson(res, created, 201);
+        return;
+      }
+      dashboards = dashboards.map((entry) =>
+        entry.id === id ? { ...entry, ...change, updated_at: now } : entry,
+      );
+      sendJson(
+        res,
+        dashboards.find((entry) => entry.id === id),
+      );
+    });
+    return;
+  }
+  // The Statistics page's period totals: an empty month.
+  if (url.pathname === "/api/v1/models/stats/prints") {
+    sendJson(res, {
+      period: url.searchParams.get("period") ?? "30d",
+      start_at: null,
+      end_at: now,
+      total_prints: 0,
+      outcomes: { failed: 0, cancelled: 0 },
+      printer_failures: [],
+      data_coverage: {
+        recorded_time: 0,
+        slicer_time: 0,
+        recorded_filament: 0,
+        slicer_filament: 0,
+        known_cost: 0,
+      },
+      printer_filaments: [],
+      total_cost: 0,
+      total_filament_g: 0,
+      avg_filament_g: 0,
+      total_print_time_s: 0,
+      top_collections: [],
+      top_filaments: [],
+      top_models: [],
+      top_printers: [],
+      cost_over_time: [],
+    });
+    return;
+  }
+  // Statistics reads: two failure causes, and no dated prints.
+  if (url.pathname === "/api/v1/analytics/metrics/failures_by_printer") {
+    sendJson(res, {
+      rows: [
+        {
+          keys: { printer_id: 3, failure_category: "adhesion" },
+          n: 4,
+          values: { failed: { value: 4, n: 4 } },
+        },
+        {
+          keys: { printer_id: 3, failure_category: "clog" },
+          n: 2,
+          values: { failed: { value: 2, n: 2 } },
+        },
+      ],
+      labels: { printers: { "3": printer.name }, models: {}, collections: {} },
+    });
+    return;
+  }
+  if (url.pathname === "/api/v1/analytics/metrics/failures_by_category") {
+    sendJson(res, {
+      rows: [
+        { keys: { failure_category: "adhesion" }, n: 4, values: { failed: { value: 4, n: 4 } } },
+        { keys: { failure_category: "clog" }, n: 2, values: { failed: { value: 2, n: 2 } } },
+      ],
+      labels: { printers: {}, models: {}, collections: {} },
+    });
+    return;
+  }
+  if (url.pathname.startsWith("/api/v1/analytics/metrics/")) {
+    sendJson(res, { rows: [], labels: { printers: {}, models: {}, collections: {} } });
+    return;
+  }
   if (url.pathname === "/api/v1/saved-views") {
     sendJson(res, []);
     return;
@@ -1450,8 +1612,13 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     });
     return;
   }
+  if (url.pathname === "/api/v1/source-archives") {
+    // No mocked Library source lists archive files.
+    sendJson(res, { items: [], total: 0 });
+    return;
+  }
   if (url.pathname === "/api/v1/models/browse/revision") {
-    sendJson(res, { browse_revision: "r1", authorization_revision: "a1" });
+    sendJson(res, { browse_revision: "r1", authorization_revision: "a1", geometry_revision: "g1" });
     return;
   }
   if (url.pathname === "/api/v1/models/browse/collection-preview") {
@@ -1480,6 +1647,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       total: items.length,
       browse_revision: "r1",
       authorization_revision: "a1",
+      geometry_revision: null,
     });
     return;
   }
@@ -1674,6 +1842,20 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
           filament_cost: null,
           spool_id: payload.spool_id ?? null,
           spool_name: payload.spool_name ?? null,
+          planned_spools:
+            payload.spool_id == null
+              ? []
+              : [
+                  {
+                    tool_index: null,
+                    spool_id: payload.spool_id,
+                    spool_name: payload.spool_name ?? null,
+                    spool_filament_id: payload.spool_filament_id ?? null,
+                  },
+                ],
+          reported_spools: [],
+          plate_index: null,
+          batch_id: null,
           started_at: payload.started_at ?? null,
           finished_at: payload.finished_at ?? null,
           created_at: createdAt,
@@ -1734,6 +1916,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         error: null,
         started_at: "2026-06-04T00:00:00.000000",
         finished_at: now,
+        planned_spools: [],
+        reported_spools: [],
         created_at: "2026-06-04T00:00:00.000000",
       },
       {
@@ -1779,6 +1963,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         error: null,
         started_at: null,
         finished_at: now,
+        planned_spools: [],
+        reported_spools: [],
         created_at: "2026-06-03T00:00:00.000000",
       },
       {
@@ -1824,6 +2010,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         error: null,
         started_at: null,
         finished_at: now,
+        planned_spools: [],
+        reported_spools: [],
         created_at: "2026-06-02T00:00:00.000000",
       },
     ]);
@@ -1840,6 +2028,14 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   }
   if (url.pathname === "/api/v1/printer-profiles") {
     sendJson(res, printerProfiles);
+    return;
+  }
+  // Printer and Model pages ask for print insights; the mock vault has none.
+  if (
+    url.pathname === "/api/v1/analytics/insights" ||
+    url.pathname === "/api/v1/analytics/insights/duration"
+  ) {
+    sendJson(res, []);
     return;
   }
   if (url.pathname === "/api/v1/printers") {
@@ -2250,6 +2446,14 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
           ]
         : [],
     );
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/v1/jobs/archive-job-1/discard-staging") {
+    drainRequest(req, () => {
+      res.writeHead(204, { "access-control-allow-origin": "*" });
+      res.end();
+    });
     return;
   }
 

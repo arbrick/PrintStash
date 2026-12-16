@@ -24,13 +24,14 @@ from pathlib import Path
 from typing import BinaryIO, Iterator
 
 from printstash_core.files import PublicationStrategy, publish_staged_file
-from sqlalchemy import func
-from sqlmodel import Session, select
+from sqlalchemy import ColumnElement, and_, func, or_
+from sqlmodel import Session, col, select
 
 from app.core.cancellation import checkpoint as cancellation_checkpoint
 from app.core.config import settings
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
+    ACTIVE_JOB_STATES,
     CaptureUploadSlot,
     CaptureUploadSlotState,
     InboxItem,
@@ -42,6 +43,7 @@ from app.modules.storage.storage_backend.contracts import (
     CreationReceipt,
     StorageBackend,
 )
+from app.modules.storage.storage_backend.io import fsync_directory
 from app.modules.storage.storage_ownership import provider_ref_for_backend
 
 _JOB_INPUT_ACQUIRE_TIMEOUT_SECONDS = 10.0
@@ -97,6 +99,10 @@ class CaptureSpoolOffsetMismatch(StagingLeaseError):
 
 class StagingLeaseNotFoundError(StagingLeaseError):
     """No lease exists for the requested owner."""
+
+
+class StagingLeaseExpired(StagingLeaseError):
+    """The lease's review window ended before the requested transition."""
 
 
 class StagingLeaseAmbiguousError(StagingLeaseError):
@@ -478,7 +484,7 @@ def prepare_capture_slot_staging(session: Session, *, slot_id: str) -> Path:
         # durable device/inode receipt remains the portable fallback.
         pass
     else:
-        _fsync_directory(path.parent)
+        fsync_directory(path.parent)
     received = path.lstat()
     lease.device = received.st_dev
     lease.inode = received.st_ino
@@ -497,21 +503,11 @@ def prepare_capture_slot_staging(session: Session, *, slot_id: str) -> Path:
                 received.st_ino,
             ):
                 path.unlink()
-                _fsync_directory(path.parent)
+                fsync_directory(path.parent)
         except OSError:
             pass
         raise
     return path
-
-
-def _fsync_directory(path: Path) -> None:
-    """Persist a deterministic spool directory entry without walking it."""
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    fd = os.open(path, flags)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1007,7 +1003,7 @@ def return_inbox_lease_to_review(
     # expiry validation and the renewed deadline share the same instant.
     current = ensure_utc(now or utcnow())
     if ensure_utc(lease.expires_at) <= current:
-        raise StagingLeaseError("staging lease expired")
+        raise StagingLeaseExpired("staging lease expired")
     lease.job_id = None
     lease.inbox_item_id = inbox_item_id
     lease.expires_at = current + timedelta(days=settings.staging_review_lease_days)
@@ -1047,6 +1043,28 @@ def release_cover_lease(session: Session, *, model_source_cover_id: int) -> None
     session.flush()
 
 
+def holds_a_slot() -> ColumnElement[bool]:
+    """Whether a staging lease counts toward the staging slot limits.
+
+    ``staging_max_pending`` and ``staging_max_active_per_user`` bound work in
+    flight: an upload being received, a cover being fetched, an import queued,
+    running or about to be resubmitted. A failed or finished import keeps its
+    input for a retry or a review until its lease expires, and a Pending Import
+    waits for its owner; neither is work in flight. Counting them let four
+    ordinary failures refuse every upload by that user for a day. Every staged
+    byte still counts toward ``staging_max_gb`` and the free-space floor.
+    """
+    return and_(
+        col(StagingLease.inbox_item_id).is_(None),
+        or_(
+            col(StagingLease.job_id).is_(None),
+            col(StagingLease.job_id).in_(
+                select(Job.id).where(col(Job.state).in_(ACTIVE_JOB_STATES))
+            ),
+        ),
+    )
+
+
 def _ensure_capacity(
     session: Session,
     *,
@@ -1066,6 +1084,7 @@ def _ensure_capacity(
                 StagingLease.owner_user_id,
                 StagingLease.size_bytes,
                 CaptureUploadSlot.inbox_item_id,
+                holds_a_slot(),
             ).outerjoin(
                 CaptureUploadSlot,
                 CaptureUploadSlot.id
@@ -1078,7 +1097,10 @@ def _ensure_capacity(
         all_allocations = set()
         owner_allocations = set()
         used = 0
-        for lease_id, lease_owner, lease_size, capture_item_id in leases:
+        for lease_id, lease_owner, lease_size, capture_item_id, slot in leases:
+            used += lease_size
+            if not slot:
+                continue
             allocation = (
                 ("capture", capture_item_id)
                 if capture_item_id is not None
@@ -1087,7 +1109,6 @@ def _ensure_capacity(
             all_allocations.add(allocation)
             if lease_owner == owner_user_id:
                 owner_allocations.add(allocation)
-            used += lease_size
         candidate = (
             ("capture", capture_inbox_item_id)
             if capture_inbox_item_id is not None
@@ -1264,11 +1285,6 @@ def _required_job_lease(session: Session, job_id: str) -> StagingLease:
     if path is None:
         raise StagingLeaseError("staged path identity does not match receipt")
     return leases[0]
-
-
-def required_job_path(session: Session, job_id: str) -> Path:
-    """Resolve exactly one Job-owned file only while its received identity matches."""
-    return Path(_required_job_lease(session, job_id).path)
 
 
 @dataclass(frozen=True)
@@ -1451,27 +1467,3 @@ def dismiss_review_lease(session: Session, *, inbox_item_id: int) -> bool:
     except OSError:
         return False
     return False
-
-
-def dismiss_capture_slot_leases(session: Session, *, inbox_item_id: int) -> bool:
-    """Release pre-import slot leases by their canonical capture-slot owner id."""
-    slot_ids = session.exec(
-        select(CaptureUploadSlot.id).where(
-            CaptureUploadSlot.inbox_item_id == inbox_item_id
-        )
-    ).all()
-    if not slot_ids:
-        return False
-    leases = list(
-        session.exec(
-            select(StagingLease).where(
-                StagingLease.capture_upload_slot_id.in_(slot_ids)  # type: ignore[attr-defined]
-            )
-        )
-    )
-    if not leases:
-        raise StagingLeaseError("capture upload slot lease missing")
-    for lease in leases:
-        session.delete(lease)
-    session.flush()
-    return True

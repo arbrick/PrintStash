@@ -48,6 +48,10 @@ function kindLabel(kind: string): string {
       return uiText("Metadata");
     case "viewer_stl":
       return uiText("3D preview");
+    case "canonical_3mf":
+      return uiText("Compact 3MF");
+    case "project_conversion":
+      return uiText("Slicer conversion");
     case "project_profile":
       return uiText("3MF project settings");
     case "plates":
@@ -80,7 +84,7 @@ export function DerivativeStatus({
   className?: string;
   api?: DerivativeStatusApi;
 }) {
-  useUiLocale();
+  const locale = useUiLocale();
   const [derivatives, setDerivatives] = useState<DerivativeRead[]>([]);
   const [retrying, setRetrying] = useState<string | null>(null);
 
@@ -136,6 +140,7 @@ export function DerivativeStatus({
   if (preparing.length === 0 && failed.length === 0 && !disabled && !showPreviewFailure && !ready)
     return null;
 
+  const kindList = new Intl.ListFormat(locale, { style: "narrow" });
   return (
     <ul className={cn("min-w-0 space-y-2", className)}>
       {showPreviewFailure && (
@@ -193,7 +198,7 @@ export function DerivativeStatus({
         <li role="status" className="flex items-center gap-1.5 text-2xs text-on-surface-variant">
           <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
           {uiText("Preparing {kinds}…", {
-            kinds: preparing.map((item) => kindLabel(item.kind)).join(", "),
+            kinds: kindList.format(preparing.map((item) => kindLabel(item.kind))),
           })}
         </li>
       )}
@@ -203,7 +208,7 @@ export function DerivativeStatus({
           <div className="min-w-0 flex-1 space-y-1 break-words">
             <p className="font-medium text-on-surface">
               {uiText("{kinds} failed", {
-                kinds: items.map((item) => kindLabel(item.kind)).join(", "),
+                kinds: kindList.format(items.map((item) => kindLabel(item.kind))),
               })}
             </p>
             <p className="text-xs leading-relaxed text-on-surface-variant">

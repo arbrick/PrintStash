@@ -1,7 +1,7 @@
 "use client";
 
 import { uiMessage } from "@/lib/locale";
-import { userMessage } from "@/lib/errors";
+import { parseApiError, userMessage } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
@@ -13,7 +13,7 @@ import { addGcodeRevision } from "@/lib/api";
 import { createTask, updateTask } from "@/lib/task-center";
 import { toast } from "@/lib/toast";
 import { formatBytes } from "@/lib/format";
-import { ModelRead } from "@/types";
+import type { ModelLibrarySource, ModelRead } from "@/types";
 import { ChoiceField } from "./choice-field";
 import { Button } from "@/components/ui/button";
 import { Input, inputClasses } from "@/components/ui/input";
@@ -26,12 +26,15 @@ export function AddGcodeRevisionModal({
   modelId,
   modelName,
   currentRecommendedRevision,
+  librarySource,
   onClose,
   onUploaded,
 }: {
   modelId: number;
   modelName?: string;
   currentRecommendedRevision?: number;
+  /** Where the Model's files are indexed from; a read-only one sends the revision to the vault. */
+  librarySource?: ModelLibrarySource | null;
   onClose: () => void;
   onUploaded: (model: ModelRead) => void;
 }) {
@@ -98,7 +101,8 @@ export function AddGcodeRevisionModal({
     } catch (e: any) {
       setError(userMessage(e));
       updateTask(taskId, {
-        detail: e.message || uiMessage("Revision upload failed"),
+        // A failed task's detail is a code; the task list words it.
+        detail: parseApiError(e).code,
         status: "failed",
         progress: 100,
       });
@@ -141,6 +145,18 @@ export function AddGcodeRevisionModal({
                   ? `${uiText("Rev ")}${currentRecommendedRevision}`
                   : uiText("None")}
               </dd>
+              {librarySource && (
+                <>
+                  <dt className="text-muted-foreground">{uiText("Saved to")}</dt>
+                  <dd className="min-w-0 wrap-anywhere">
+                    {librarySource.writeback_enabled
+                      ? uiText("{value1} (library source)", { value1: librarySource.name })
+                      : uiText("The vault, because “{value1}” is read-only", {
+                          value1: librarySource.name,
+                        })}
+                  </dd>
+                </>
+              )}
             </dl>
           )}
 

@@ -1,6 +1,7 @@
 import type { JobProductionCost, PrinterExpenses } from "./production-costing";
 import type { ModelPreviews } from "./previews";
 import type { EditingBase } from "./editing";
+import type { PlannedSpoolRead, ReportedSpoolRead } from "./print-spools";
 import type { PreviewLook } from "./config";
 import type {
   PrintJobIdentityRead,
@@ -136,6 +137,12 @@ export interface ModelSimilarityRead {
   confirmed: number;
 }
 
+/** writeback_enabled false: new revisions of the Model are saved to the vault. */
+export interface ModelLibrarySource {
+  name: string;
+  writeback_enabled: boolean;
+}
+
 export interface ModelRead {
   previews: ModelPreviews;
   has_custom_cover: boolean;
@@ -158,6 +165,8 @@ export interface ModelRead {
   updated_at: string;
   files: FileRead[];
   trashed_source_files?: TrashedSourceFileRead[];
+  /** Detail reads only: the Library source this Model's files are indexed from. */
+  library_source?: ModelLibrarySource | null;
   starred: boolean;
   /** Opaque; equal to a later `subscribed` acknowledgement's `revision` when no derivative changed. */
   derivatives_revision: string;
@@ -226,6 +235,10 @@ export interface ModelPrintJobRead {
   production_cost?: JobProductionCost | null;
   spool_id: number | null;
   spool_name: string | null;
+  planned_spools: PlannedSpoolRead[];
+  reported_spools: ReportedSpoolRead[];
+  plate_index: number | null;
+  batch_id: number | null;
   started_at: string | null;
   finished_at: string | null;
   created_at: string;
@@ -529,9 +542,11 @@ export type JobKind =
   | "backups.create"
   | "backups.retry_destination"
   | "backups.trash_gc"
+  | "derivatives.canonical_3mf"
   | "derivatives.gcode"
   | "derivatives.mesh"
   | "derivatives.previews"
+  | "derivatives.project_conversion"
   | "derivatives.plates"
   | "derivatives.project_profile"
   | "derivatives.toolpath"
@@ -555,6 +570,7 @@ export type JobKind =
   | "notifications.deliver"
   | "notifications.retention"
   | "printing.dispatch"
+  | "printing.history_sync"
   | "search.caption"
   | "search.caption_queue"
   | "search.expand"
@@ -579,6 +595,7 @@ export type LaneName =
   | "maintenance"
   | "network"
   | "notify"
+  | "periodic"
   | "printing"
   | "reconcile"
   | "search"
@@ -592,7 +609,9 @@ export type DerivativeKind =
   | "previews"
   | "thumbnail"
   | "toolpath"
-  | "viewer_stl";
+  | "viewer_stl"
+  | "canonical_3mf"
+  | "project_conversion";
 
 export type WorkPriority = "interactive" | "backfill";
 
@@ -795,6 +814,9 @@ export interface IngestJobResult {
   archive_id?: string;
   archive_name?: string;
   entries?: ArchiveEntry[];
+  /** Absent from manifests reviewed before inner archives were opened. */
+  expanded_archives?: ExpandedArchive[];
+  skipped_archives?: SkippedArchive[];
   // kind === "model_files_manifest"
   files_token?: string;
   page_title?: string;
@@ -839,10 +861,40 @@ export interface ArchiveEntry {
   is_image: boolean;
 }
 
+/** Why an archive inside the uploaded archive was not opened. */
+export type ArchiveSkipReason =
+  | "layer_limit"
+  | "encrypted"
+  | "corrupt"
+  | "unsupported_format"
+  | "format_unavailable"
+  | "too_many_entries"
+  | "too_large"
+  | "compression_ratio"
+  | "path_too_deep"
+  | "unsafe_entry"
+  | "duplicate_entry";
+
+/** An archive inside the uploaded archive, opened as the folder `path`. */
+export interface ExpandedArchive {
+  path: string;
+  layer: number;
+}
+
+/** An archive inside the uploaded archive that was not opened, and why. */
+export interface SkippedArchive {
+  path: string;
+  layer: number;
+  size_bytes: number;
+  reason: ArchiveSkipReason;
+}
+
 export interface ArchiveManifest {
   archive_id: string;
   archive_name: string;
   entries: ArchiveEntry[];
+  expanded_archives: ExpandedArchive[];
+  skipped_archives: SkippedArchive[];
 }
 
 export interface ModelFile {

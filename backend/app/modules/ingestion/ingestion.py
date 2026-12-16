@@ -26,14 +26,16 @@ from typing import (
     TypeVar,
 )
 
-from sqlalchemy import case, func, update
+from sqlalchemy import case, exists, func, or_, update
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.cancellation import OperationCancelled, checkpoint
+from app.core.errors import OperationError
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import (
+    ArchiveMember,
     ArtifactMaterialRequirement,
     Collection,
     CollectionRole,
@@ -42,6 +44,7 @@ from app.db.models import (
     File,
     FileRevisionStatus,
     FileType,
+    LibrarySourceKind,
     Metadata,
     Model,
     ModelTagLink,
@@ -52,6 +55,7 @@ from app.db.models import (
 from app.db.projections import content_changed
 from app.db.scopes import live
 from app.db.session import SessionFactory, get_session_factory
+from app.db.text_bounds import column_length, fits
 from app.modules.identity import rbac
 from app.modules.library import taxonomy
 from app.modules.library.volume_metadata import apply_volume, incoming_volume
@@ -95,10 +99,6 @@ _R = TypeVar("_R")
 # Models concurrent. The database counter below remains the cross-process/
 # Postgres source of truth.
 _ARTIFACT_LOCKS = tuple(threading.RLock() for _ in range(256))
-
-
-def _noop_progress(_label: str) -> None:
-    return None
 
 
 class ArtifactDurabilityError(RuntimeError):
@@ -206,9 +206,44 @@ def verify_durable_artifact(
         raise ArtifactDurabilityError("artifact_blob_not_durable")
 
 
-def _model_exists_with_slug(session: Session, slug: str) -> bool:
-    stmt = select(Model).where(Model.slug == slug)
-    return session.exec(stmt).first() is not None
+def unique_model_slug(session: Session, name: str) -> str:
+    """The first free Model slug for *name*: its slug, then ``-2``, ``-3``…
+
+    A library full of ``base.stl`` and ``body.stl`` gives thousands of Models
+    the same base slug, so the taken variants are read in one statement instead
+    of one probe per candidate. A base long enough to be cut by the column
+    limit changes its prefix with each suffix and is probed one by one.
+    """
+    limit = column_length(Model.slug)
+    base = storage.slugify(name)
+    if len(base) + _SLUG_SUFFIX_ROOM <= limit:
+        taken = set(
+            session.exec(
+                select(Model.slug).where(
+                    or_(Model.slug == base, col(Model.slug).startswith(f"{base}-"))
+                )
+            ).all()
+        )
+        return storage.ensure_unique_slug(base, taken.__contains__, max_length=limit)
+    return storage.ensure_unique_slug(
+        base,
+        lambda slug: (
+            session.exec(select(Model.id).where(Model.slug == slug)).first()
+            is not None
+        ),
+        max_length=limit,
+    )
+
+
+def checked_model_name(name: str) -> str:
+    """Return *name* when the Model name column holds it."""
+    if not fits(Model.name, name):
+        raise OperationError("model_name_too_long")
+    return name
+
+
+# Room for a "-<n>" suffix below which no base is shortened by the limit.
+_SLUG_SUFFIX_ROOM = 8
 
 
 def _reserve_next_version(session: Session, model_id: int) -> int:
@@ -345,13 +380,11 @@ def resolve_or_create_model(
     """
     existing = session.exec(select(Model).where(Model.hash == dedup_hash)).first()
     if existing is None:
+        name = checked_model_name(model_name)
         home = collection() if collection is not None else None
-        base_slug = storage.slugify(model_name)
-        slug = storage.ensure_unique_slug(
-            base_slug, lambda s: _model_exists_with_slug(session, s)
-        )
+        slug = unique_model_slug(session, name)
         model = Model(
-            name=model_name,
+            name=name,
             slug=slug,
             hash=dedup_hash,
             source_url=source_url,
@@ -418,7 +451,32 @@ class ExternalIndexed:
 
     path: str
     library_id: int
+    # Where the library knows the file: a path relative to its root, or a
+    # remote source's key. Written with the row, so indexing one file is one
+    # commit rather than an insert and a follow-up update.
+    source_key: str
+    verified_at: datetime
     source_mtime: float | None = None
+    source_etag: str | None = None
+    source_version_id: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class ExternalArchived(ExternalIndexed):
+    """A model file inside an archive of an external library, indexed in place.
+
+    ``path`` and ``source_key`` name it with each archive as a folder. The
+    member is never extracted to be indexed: the scan streamed it through its
+    digest, so ``size`` is given here and the command's staged path is not
+    read. The Artifact's ``ArchiveMember`` row commits with it.
+    """
+
+    size: int
+    archive_key: str
+    chain: tuple[str, ...]
+    archive_size: int
+    archive_mtime: float | None = None
+    archive_etag: str | None = None
 
 
 Destination = VaultDestination | ExternalWriteback | ExternalIndexed
@@ -505,8 +563,9 @@ def _bound_library(
     """The external library a destination writes into, proven still bound.
 
     External roots are independently owned from the active vault backend.
-    Revalidate the durable marker before reserving a version or publishing
-    bytes so a remount/replacement cannot receive a write.
+    A write-back revalidates the durable marker before reserving a version or
+    publishing bytes so a remount/replacement cannot receive a write. Indexing
+    in place writes nothing into the source: its scan pins the root itself.
     """
     if isinstance(destination, VaultDestination):
         return None
@@ -518,13 +577,15 @@ def _bound_library(
     library = session.get(ExternalLibrary, destination.library_id)
     if library is None:
         raise ExternalRootBindingError("unbound", "external_library_missing")
-    if library.source_kind.value == "mounted":
+    if isinstance(destination, ExternalWriteback):
+        if library.source_kind != LibrarySourceKind.MOUNTED:
+            # Remote sources are intentionally read-only. A future writeback
+            # capability must prove atomic create/replace per protocol before
+            # it can cross this boundary.
+            raise ExternalRootBindingError("read_only", "remote_writeback_disabled")
         assert_root_binding(library)
-    elif isinstance(destination, ExternalWriteback) or library.writeback_enabled:
-        # Remote sources are intentionally read-only. A future writeback
-        # capability must prove atomic create/replace per protocol before
-        # it can cross this boundary.
-        raise ExternalRootBindingError("read_only", "remote_writeback_disabled")
+    elif library.writeback_enabled:
+        assert_root_binding(library)
     return library
 
 
@@ -549,7 +610,15 @@ def _reserve(
     model = command.model
     assert model.id is not None
     destination = command.destination
-    version = _reserve_version_before_publication(session, model)
+    if isinstance(destination, ExternalIndexed):
+        # Indexed in place: no bytes move, so there is no publication to keep
+        # the writer free for. The version rides the transaction that records
+        # the row, and a row that fails to record consumes none. A scan pays
+        # one write transaction per file instead of two.
+        version = _reserve_next_version(session, model.id)
+        session.expire(model, ["next_file_version"])
+    else:
+        version = _reserve_version_before_publication(session, model)
     key = (
         _available_vault_key(
             backend,
@@ -593,7 +662,9 @@ def _publish(
         # NAS path, not a key in the active vault backend (which may be
         # S3/WebDAV), so never ask that backend to stat it.
         return _Published(
-            command.staged_path.stat().st_size,
+            destination.size
+            if isinstance(destination, ExternalArchived)
+            else command.staged_path.stat().st_size,
             destination.source_mtime
             if destination.source_mtime is not None
             else _mtime(reserved.key),
@@ -703,10 +774,27 @@ def _record(
         source_mtime=published.source_mtime,
         ingestion_key=command.ingestion_key,
     )
+    if isinstance(destination, ExternalIndexed):
+        file_row.source_key = destination.source_key
+        file_row.source_etag = destination.source_etag
+        file_row.source_version_id = destination.source_version_id
+        file_row.source_verified_at = destination.verified_at
     # flush() allocates the id provenance needs without ending the transaction.
     session.add(file_row)
     session.flush()
     assert file_row.id is not None
+    if isinstance(destination, ExternalArchived):
+        session.add(
+            ArchiveMember(
+                file_id=file_row.id,
+                library_id=destination.library_id,
+                archive_key=destination.archive_key,
+                chain=list(destination.chain),
+                archive_size=destination.archive_size,
+                archive_mtime=destination.archive_mtime,
+                archive_etag=destination.archive_etag,
+            )
+        )
     retirements: tuple[Any, ...] = ()
     if command.provenance_context is not None:
         # The File id exists, but the Artifact has not yet become visible.
@@ -916,19 +1004,6 @@ def _collision_safe_path(directory: Path, filename: str) -> Path:
         n += 1
 
 
-def _has_live_vault_artifact(session: Session, model: Model) -> bool:
-    return (
-        session.exec(
-            select(File.id).where(
-                File.model_id == model.id,
-                File.is_external == False,  # noqa: E712
-                live(File),
-            )
-        ).first()
-        is not None
-    )
-
-
 def resolve_write_target(
     session: Session,
     *,
@@ -939,12 +1014,13 @@ def resolve_write_target(
 ) -> WriteTarget:
     """Decide whether a new blob is written back into a NAS library or vault.
 
-    Rules: a model that already has external (NAS-linked) files keeps new
-    files/revisions in that same library (write-back follows the model), except
-    that a remote source is read-only, so a model the vault also holds keeps
-    them in the vault and a model only a remote source holds is refused; a
-    brand-new model uses the upload's chosen ``target_library_id``; otherwise the
-    blob goes to vault storage. When the feature is disabled everything is vault.
+    Rules: a model that already has external (source-linked) files keeps new
+    files/revisions in that same library when write-back is on for it
+    (write-back follows the model); when that source is read-only (every
+    remote source, and a mounted one without write-back) they go to the
+    vault. A brand-new model uses the upload's chosen ``target_library_id``,
+    which must be a source with write-back on; otherwise the blob goes to
+    vault storage. When the feature is disabled everything is vault.
     """
     from app.modules.administration.runtime_config import external_libraries_enabled
     from app.modules.sources.root_binding import (
@@ -960,15 +1036,23 @@ def resolve_write_target(
         return vault
 
     library_id: int | None = None
+    archived = exists().where(col(ArchiveMember.file_id) == col(File.id))
     existing_ext = session.exec(
         select(File).where(
             File.model_id == model.id,
             File.is_external == True,  # noqa: E712
             live(File),
+            ~archived,
         )
     ).first()
     if existing_ext is not None and existing_ext.external_library_id is not None:
         library_id = existing_ext.external_library_id
+    elif session.exec(
+        select(File.id).where(File.model_id == model.id, live(File), archived)
+    ).first():
+        # A Model found inside a source's archive keeps that archive as it
+        # is: what is added to it lives in the vault.
+        return vault
     elif target_library_id is not None:
         library_id = target_library_id
 
@@ -979,12 +1063,14 @@ def resolve_write_target(
     if library is None:
         raise ExternalRootBindingError("missing", "external_library_missing")
 
-    if library.source_kind.value != "mounted":
-        # A remote source only references a model the vault also holds (it
-        # indexed bytes that were uploaded here), so the vault stays its home.
-        if existing_ext is not None and _has_live_vault_artifact(session, model):
+    if not library.writeback_enabled:
+        if existing_ext is not None:
+            # A read-only source keeps the files it indexed; what is added to
+            # its Models lives in the vault.
             return vault
-        raise ExternalRootBindingError("read_only", "remote_writeback_disabled")
+        # An explicit destination that cannot be written is refused rather
+        # than silently stored somewhere the caller did not choose.
+        raise ExternalRootBindingError("read_only", "library_source_read_only")
 
     # An explicitly selected library, or a model already linked to one, must
     # fail closed. Falling back to vault storage would make the UI appear to

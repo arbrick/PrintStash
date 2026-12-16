@@ -15,13 +15,13 @@ import { captureEditingBase } from "@/lib/api/editing";
 import type { EditingBase } from "@/types/editing";
 import type { PricingRates } from "@/types/production-costing";
 import type { PreferenceIntent } from "@/lib/queries/settings-preferences";
-import type { PreviewMode } from "@/types/config";
+import type { PreviewMode, ThumbnailSupersample } from "@/types/config";
 
 import { PreviewAppearanceSettings } from "@/components/preview-appearance-settings";
 import { GettingStartedReminder } from "@/components/getting-started-reminder";
 
 import { knownUiText } from "@/lib/locale";
-import { formatNumber, parseApiInstant } from "@/lib/format";
+import { formatNumber, parseApiInstant, parseDecimalInput } from "@/lib/format";
 import { currentLocale } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { setThemeMode, useThemeMode } from "@/lib/theme";
@@ -158,6 +158,7 @@ import { OidcSettingsCard } from "@/components/oidc-settings-card";
 import { AiSearchSettings } from "@/components/ai-search-settings";
 import { PricingTemplatePicker } from "@/components/pricing-templates";
 import { MaintenancePanel } from "@/components/maintenance-panel";
+import { TelemetrySamplingSettingsCard } from "@/components/telemetry-sampling";
 import { TelemetryRetentionSettingsCard } from "@/components/telemetry-retention-settings";
 import { addSampleCollection } from "@/lib/api/config";
 import { BackgroundWorkPanel } from "@/components/background-work-panel";
@@ -358,6 +359,11 @@ const MESH_RENDERERS = [
 /** Widths the vault offers; a legacy config value outside this list shows as "Custom". */
 const MODEL_THUMBNAIL_WIDTHS = [320, 640, 1280] as const;
 type ModelThumbnailWidth = (typeof MODEL_THUMBNAIL_WIDTHS)[number];
+const THUMBNAIL_SUPERSAMPLES = [
+  "1x",
+  "1.5x",
+  "2x",
+] as const satisfies readonly ThumbnailSupersample[];
 
 /**
  * What the trash panel is busy with: the typed identity of the single entry being purged, or a
@@ -416,20 +422,13 @@ interface PricingDraft {
   base: EditingBase;
 }
 
-function parsePricingDraft({
-  margin_percent,
-  tax_percent,
-}: PricingDraft["rates"]): PricingRates | null {
-  const margin = Number(margin_percent);
-  const tax = Number(tax_percent);
-  if (
-    !margin_percent.trim() ||
-    !tax_percent.trim() ||
-    !(margin >= 0 && margin <= 99.99) ||
-    !(tax >= 0 && tax <= 100)
-  )
-    return null;
-  return { margin_percent: margin, tax_percent: tax };
+function parsePricingRate(value: string, maximum: number): number | null {
+  const rate = parseDecimalInput(value);
+  return rate !== null && rate <= maximum ? rate : null;
+}
+
+function backupFileCount(count: number | null | undefined): string {
+  return count == null ? "—" : uiText("counts.files", { count });
 }
 
 function parseTrashRetentionDays(value: string): number | null {
@@ -460,6 +459,8 @@ function preferenceLabel(intent: PreferenceIntent): string {
       return uiText("Default pricing");
     case "thumbnail-width":
       return uiText("Model image quality");
+    case "thumbnail-supersample":
+      return uiText("Supersampling");
     case "backup-retention":
       return uiText("settings.backupRetentionTitle");
     case "trash-retention":
@@ -809,13 +810,12 @@ export function SettingsPanel() {
     margin_percent: String(remoteConfigData?.pricing_defaults?.margin_percent ?? 0),
     tax_percent: String(remoteConfigData?.pricing_defaults?.tax_percent ?? 0),
   };
-  const parsedPricing = parsePricingDraft(pricingRates);
-  const marginInvalid =
-    pricingRates.margin_percent !== "" &&
-    !(Number(pricingRates.margin_percent) >= 0 && Number(pricingRates.margin_percent) <= 99.99);
-  const taxInvalid =
-    pricingRates.tax_percent !== "" &&
-    !(Number(pricingRates.tax_percent) >= 0 && Number(pricingRates.tax_percent) <= 100);
+  const margin = parsePricingRate(pricingRates.margin_percent, 99.99);
+  const tax = parsePricingRate(pricingRates.tax_percent, 100);
+  const parsedPricing =
+    margin === null || tax === null ? null : { margin_percent: margin, tax_percent: tax };
+  const marginInvalid = pricingRates.margin_percent !== "" && margin === null;
+  const taxInvalid = pricingRates.tax_percent !== "" && tax === null;
   const pricingDisabled = !remoteConfigData || remoteConfig.isError || preferenceCommand.blocked;
   const selectedPreviewMode =
     preferenceIntent?.kind === "multi-angle"
@@ -840,6 +840,10 @@ export function SettingsPanel() {
     preferenceIntent?.kind === "thumbnail-width"
       ? preferenceIntent.value
       : (remoteConfigData?.model_thumbnail_width ?? 640);
+  const thumbnailSupersample =
+    preferenceIntent?.kind === "thumbnail-supersample"
+      ? preferenceIntent.value
+      : remoteConfigData?.model_thumbnail_supersample;
   const [previewBusy, setPreviewBusy] = useState<"rebuild" | null>(null);
   const [purgeTarget, setPurgeTarget] = useState<TrashRow | null>(null);
   const [trashSelection, setTrashSelection] = useState<ReadonlySet<TrashRowKey>>(() => new Set());
@@ -1220,6 +1224,23 @@ export function SettingsPanel() {
       if (accountCurrent(session)) toast.error(error);
     }
   }
+  async function saveThumbnailSupersample(next: ThumbnailSupersample) {
+    if (
+      !user?.is_superuser ||
+      !remoteConfigData ||
+      remoteConfig.isError ||
+      backupPolicy.isPending ||
+      preferenceCommand.blocked
+    )
+      return;
+    const session = getSessionVersion();
+    try {
+      await preferenceCommand.run({ kind: "thumbnail-supersample", value: next }, remoteConfigData);
+      if (accountCurrent(session)) toast.success(uiText("Supersampling updated for new previews."));
+    } catch (error) {
+      if (accountCurrent(session)) toast.error(error);
+    }
+  }
   async function saveMultiAnglePreviews(next: PreviewMode) {
     if (
       !user?.is_superuser ||
@@ -1284,12 +1305,7 @@ export function SettingsPanel() {
       });
       if (meta.outcome === "partial") toast.warning(t("settings.backupPartialNotice"));
       else
-        toast.success(
-          uiText("Backup created — {value1} files, {value2} MB", {
-            value1: String(meta.file_count),
-            value2: mb,
-          }),
-        );
+        toast.success(uiText("settings.backupCreatedFiles", { count: meta.file_count, size: mb }));
     } catch (error) {
       if (accountCurrent(session)) toast.error(error);
     } finally {
@@ -1304,9 +1320,7 @@ export function SettingsPanel() {
       const receipt = await backupCommand.run({ kind: "upload", session, file });
       if (!accountCurrent(session)) return;
       if (receipt.kind !== "saved") throw new Error("Expected an uploaded backup receipt");
-      toast.success(
-        uiText("Backup uploaded — {value1} files", { value1: String(receipt.backup.file_count) }),
-      );
+      toast.success(uiText("settings.backupUploadedFiles", { count: receipt.backup.file_count }));
     } catch (error) {
       if (accountCurrent(session)) toast.error(error);
     } finally {
@@ -1435,9 +1449,7 @@ export function SettingsPanel() {
       if (!accountCurrent(session)) return;
       if (receipt.kind !== "restored") throw new Error("Expected a restored backup receipt");
       toast.success(
-        uiText("Backup restored — {value1} files", {
-          value1: String(receipt.result.restored_files),
-        }),
+        uiText("settings.backupRestoredFiles", { count: receipt.result.restored_files }),
       );
       setRestoreTarget(null);
       window.setTimeout(() => {
@@ -2102,7 +2114,7 @@ export function SettingsPanel() {
         return uiText("Models");
       },
       value: stats ? `${stats.model_count}` : "...",
-      desc: "Live library entries",
+      desc: uiText("Live library entries"),
       icon: Boxes,
     },
     {
@@ -2123,7 +2135,7 @@ export function SettingsPanel() {
       value: stats ? formatBytes(stats.storage.total_size_bytes) : "...",
       desc: stats
         ? uiText("{value1} stored objects", { value1: String(stats.storage.object_count) })
-        : "Backend usage",
+        : uiText("Backend usage"),
       icon: HardDrive,
     },
     {
@@ -2131,7 +2143,7 @@ export function SettingsPanel() {
         return uiText("Printers");
       },
       value: stats ? `${stats.printer_count}` : "...",
-      desc: "Configured devices",
+      desc: uiText("Configured devices"),
       icon: Printer3D,
     },
   ];
@@ -2791,7 +2803,7 @@ export function SettingsPanel() {
             adoptTarget
               ? t("settings.backupLegacyConfirmDescription", {
                   filename: adoptTarget.filename,
-                  files: String(adoptTarget.file_count),
+                  files: backupFileCount(adoptTarget.file_count),
                   size: formatBytes(adoptTarget.size_bytes),
                 })
               : ""
@@ -4993,11 +5005,11 @@ export function SettingsPanel() {
                                     {candidate.filename}
                                   </p>
                                   <p className="mt-1 text-xs text-muted-foreground">
-                                    {uiText("{value1} files · {value2} · v{value3} · {value4}", {
-                                      value1: String(candidate.file_count ?? ""),
-                                      value2: String(formatBytes(candidate.size_bytes) ?? ""),
-                                      value3: String(candidate.app_version ?? ""),
-                                      value4: String(formatDate(candidate.created_at) ?? ""),
+                                    {t("settings.backupLegacySummary", {
+                                      files: backupFileCount(candidate.file_count),
+                                      size: formatBytes(candidate.size_bytes),
+                                      version: candidate.app_version ?? "",
+                                      date: formatDate(candidate.created_at),
                                     })}
                                   </p>
                                 </div>
@@ -5043,14 +5055,13 @@ export function SettingsPanel() {
                                     })}
                                   </p>
                                   <p className="mt-1 text-xs text-muted-foreground">
-                                    {uiText("{value1} · {value2} files · {value3} · v{value4}", {
-                                      value1: String(
-                                        t("settings.backupPrefix", { prefix: candidate.prefix }) ??
-                                          "",
-                                      ),
-                                      value2: String(candidate.file_count ?? ""),
-                                      value3: String(formatBytes(candidate.size_bytes) ?? ""),
-                                      value4: String(candidate.app_version ?? ""),
+                                    {t("settings.backupS3Summary", {
+                                      prefix: t("settings.backupPrefix", {
+                                        prefix: candidate.prefix,
+                                      }),
+                                      files: backupFileCount(candidate.file_count),
+                                      size: formatBytes(candidate.size_bytes),
+                                      version: candidate.app_version ?? "",
                                     })}
                                   </p>
                                   {candidate.candidate_kind && (
@@ -5194,10 +5205,10 @@ export function SettingsPanel() {
                                 </p>
                               )}
                               <p className="mt-1 text-xs text-muted-foreground">
-                                {uiText("{value1} files · {value2} · {value3}", {
-                                  value1: String(backup.file_count ?? ""),
-                                  value2: String(formatBytes(backup.size_bytes) ?? ""),
-                                  value3: String(backup.location ?? ""),
+                                {t("settings.backupSourceSummary", {
+                                  files: backupFileCount(backup.file_count),
+                                  size: formatBytes(backup.size_bytes),
+                                  location: backup.location ?? "",
                                 })}
                               </p>
                               {backup.operations &&
@@ -5465,15 +5476,12 @@ export function SettingsPanel() {
                       error={marginInvalid ? uiText("Enter a margin from 0 to 99.99.") : undefined}
                     >
                       <Input
-                        type="number"
+                        inputMode="decimal"
                         value={pricingRates.margin_percent}
                         aria-invalid={marginInvalid || undefined}
                         onChange={(event) =>
                           updatePricingDraft("margin_percent", event.target.value)
                         }
-                        min={0}
-                        max={99.99}
-                        step="any"
                         required
                       />
                     </FormField>
@@ -5483,13 +5491,10 @@ export function SettingsPanel() {
                       error={taxInvalid ? uiText("Enter a tax rate from 0 to 100.") : undefined}
                     >
                       <Input
-                        type="number"
+                        inputMode="decimal"
                         value={pricingRates.tax_percent}
                         aria-invalid={taxInvalid || undefined}
                         onChange={(event) => updatePricingDraft("tax_percent", event.target.value)}
-                        min={0}
-                        max={100}
-                        step="any"
                         required
                       />
                     </FormField>
@@ -5537,6 +5542,7 @@ export function SettingsPanel() {
             {activeSection === "maintenance" && user?.is_superuser && (
               <div className="settings-grouped">
                 <MaintenancePanel />
+                <TelemetrySamplingSettingsCard />
                 <TelemetryRetentionSettingsCard />
               </div>
             )}
@@ -5942,6 +5948,36 @@ export function SettingsPanel() {
                         ]}
                       />
                     </div>
+                    <div className="settings-preference-row">
+                      <span>
+                        {uiText("Supersampling")}
+                        <span className="settings-row-hint">
+                          {uiText(
+                            "Smoother edges take longer to render. Applies to Compact and Standard; High always renders at 1×.",
+                          )}
+                        </span>
+                      </span>
+                      <SettingsSegmented
+                        label={uiText("Supersampling")}
+                        value={thumbnailSupersample}
+                        onChange={(value) =>
+                          saveThumbnailSupersample(selectedOption(THUMBNAIL_SUPERSAMPLES, value))
+                        }
+                        disabled={
+                          !user?.is_superuser ||
+                          !remoteConfigData ||
+                          remoteConfig.isError ||
+                          previewBusy !== null ||
+                          preferenceCommand.blocked ||
+                          backupPolicy.isPending
+                        }
+                        options={[
+                          { value: "1x", label: uiText("1×") },
+                          { value: "1.5x", label: uiText("1.5×") },
+                          { value: "2x", label: uiText("2×") },
+                        ]}
+                      />
+                    </div>
                     <div className="settings-preference-row settings-preference-row--stack">
                       <span>
                         {uiText("Multi-angle previews")}
@@ -6067,7 +6103,9 @@ export function SettingsPanel() {
               <div className="settings-grouped">
                 <SettingsCard
                   title={uiText("Version")}
-                  description={uiText("Self-hosted asset management for 3D printing workflows.")}
+                  description={uiText(
+                    "A self-hosted 3D printing workspace, from model library to printer.",
+                  )}
                   action={
                     <div className="flex flex-wrap gap-2">
                       <a

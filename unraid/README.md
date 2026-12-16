@@ -1,8 +1,8 @@
 # PrintStash on Unraid
 
-PrintStash is an [open-source, self-hosted 3D print library and G-code vault](https://www.printstash.org)
-for keeping models, sliced revisions, printer copies, and real print outcomes in
-one searchable place on your Unraid server. It is a private alternative to
+PrintStash is a [source-available, self-hosted 3D printing workspace](https://www.printstash.org),
+from model library to printer. It keeps models, sliced revisions, printer copies,
+and real print outcomes in one searchable place on your Unraid server. It is a private alternative to
 scattered download folders and cloud-only model lockers: your files remain on
 your own storage, with no subscription or required external account.
 
@@ -99,12 +99,12 @@ add another Path mapping to the container, for example:
 ```text
 Host path:      /mnt/user/3d-library
 Container path: /mnt/library
-Access:         Read/Write for enrollment
+Access:         Read Only (Read/Write only for write-back)
 ```
 
 In PrintStash, add a **Library source** using `/mnt/library`, the container path.
-After its root is verified, the mapping can be changed to read-only unless
-writeback is needed. See the [Unraid library-source recipe](../docs/library-sources.md#unraid).
+A new source is read-only and writes nothing into the share; allow writes only
+if you switch its write-back on. See the [Unraid library-source recipe](../docs/library-sources.md#unraid).
 This separate mapping and the container's `PUID`/`PGID` must permit access to the
 share. A host path such as `/mnt/user/3d-library` entered directly in the app is
 not visible unless it is also mounted inside the container.

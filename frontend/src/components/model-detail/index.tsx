@@ -992,6 +992,7 @@ function ModelDetailPresentation({
               gcodeFiles.find((file) => file.is_recommended)?.gcode_revision_number ?? undefined
             }
             modelId={model.id}
+            librarySource={model.library_source}
             onClose={() => setAddRevisionOpen(false)}
             onUploaded={async (updated) => {
               if (!(await setModel(updated))) return;
@@ -2004,6 +2005,15 @@ function ModelDetailPresentation({
                 modelName={model.name}
                 gcodeFiles={gcodeFiles}
                 printerFiles={printerFiles}
+                printerFilesUnavailable={
+                  printerFileQuery.isError
+                    ? {
+                        error: printerFileQuery.error,
+                        retry: () => void printerFileQuery.refetch(),
+                        retrying: printerFileQuery.isFetching,
+                      }
+                    : undefined
+                }
                 open={sendOpen}
                 onOpenChange={setSendOpen}
                 preselectFileId={inspectedGcode?.id}

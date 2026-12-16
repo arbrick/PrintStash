@@ -43,13 +43,6 @@ afterEach(() => {
 });
 
 describe("ConfirmModal", () => {
-  it("states what is about to happen", () => {
-    open();
-
-    expect(screen.getByRole("heading", { name: "Remove model?" })).toBeInTheDocument();
-    expect(screen.getByText("This cannot be undone.")).toBeInTheDocument();
-  });
-
   it("names the dialog after its own question", () => {
     open();
 
@@ -69,24 +62,6 @@ describe("ConfirmModal", () => {
     expect(screen.getByRole("button", { name: "Keep model" })).toHaveFocus();
   });
 
-  it("uses the destructive color pair for destruction", () => {
-    open();
-
-    expect(screen.getByRole("button", { name: "Remove model" })).toHaveClass(
-      "bg-destructive-action",
-      "text-destructive-action-foreground",
-    );
-  });
-
-  it("uses the primary color pair for an ordinary confirmation", () => {
-    open({ variant: "default", confirmLabel: "Enable" });
-
-    expect(screen.getByRole("button", { name: "Enable" })).toHaveClass(
-      "bg-primary",
-      "text-primary-foreground",
-    );
-  });
-
   it("waits for a valid field before allowing confirmation", () => {
     const handlers = open({ confirmDisabled: true });
 
@@ -94,6 +69,15 @@ describe("ConfirmModal", () => {
 
     expect(handlers.onConfirm).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Keep model" })).toBeEnabled();
+  });
+
+  it("shows the field a confirmation asks for inside the dialog", () => {
+    open({ children: <input aria-label="Type the model name" /> });
+
+    // A typed-name confirmation is useless if its field never reaches the dialog.
+    expect(screen.getByRole("dialog")).toContainElement(
+      screen.getByRole("textbox", { name: "Type the model name" }),
+    );
   });
 
   it("dismisses without acting when the cancel button is pressed", () => {

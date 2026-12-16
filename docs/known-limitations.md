@@ -1,11 +1,11 @@
 # Known Limitations
 
-PrintStash is an early self-hosted release for local 3D printing asset
-management. It is useful today, but it is deliberately not trying to be a full
+PrintStash is an early self-hosted release of a 3D printing workspace, from
+model library to printer. It is useful today, but it is deliberately not trying to be a full
 manufacturing platform.
 
-This page follows development on `main`. See the [0.16.0 preview notes](0.16.0-release-preview.md)
-for changes in preparation and [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
+This page follows development on `main`. See the [0.17.1 changelog](../CHANGELOG.md#0171)
+for the current release and [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
 for published builds. Anything marked beta here remains beta.
 
 ## Printer Providers
@@ -53,9 +53,18 @@ for published builds. Anything marked beta here remains beta.
   [conversion limits](bgcode-preview.md). Prusa Connect cloud, SLA printers, raw G-code controls, and measured filament
   consumption are not.
 - Elegoo Neptune 4, 4 Pro, 4 Plus, and 4 Max use Moonraker. Centauri Carbon and
-  Carbon 2 have beta local status/control support and beta chunked HTTP
-  upload, but no file inventory, deletion, or print-history import. Neptune
-  2/3, OrangeStorm, and SLA models are not covered.
+  Carbon 2 have beta local status/control support, beta chunked HTTP
+  upload, and print history read while the printer is not printing, but no
+  file inventory or deletion. Neptune 2/3, OrangeStorm, and SLA models are not
+  covered.
+- Printer history sync records runs a printer finished while PrintStash was
+  not watching only for providers that keep a history: Moonraker, OctoPrint
+  and Elegoo Centauri. PrusaLink and Bambu LAN keep none, so a run that starts
+  and ends while PrintStash is away is not recorded. OctoPrint keeps only the
+  latest run of each file and reports a cancel as a failure. Runs a printer
+  only counts carry no file, time or outcome; the difference is logged, not
+  recorded. Statistics has no separate energy chart yet; measured energy
+  appears in a run's production cost.
 - Provider behavior still needs more real-world hardware validation across
   printers, firmware versions, networks, and auth setups. In particular, the
   0.11.0 protocol corrections — the Moonraker `server.connection.identify`
@@ -73,8 +82,9 @@ for published builds. Anything marked beta here remains beta.
 
 ## Deployment
 
-- A SQLite installation may log an intermittent DBOS error on restart after an
-  upgrade from 0.14.0 to 0.16.0. See the [startup log and health checks](../UPGRADE.md#intermittent-dbos-error-on-restart).
+- Up to 0.16.0, a restart with background work pending may log an intermittent
+  DBOS error. From 0.17.0, startup waits for its lanes instead. See the
+  [startup log and health checks](../UPGRADE.md#intermittent-dbos-error-on-restart).
 - Connection-pool exhaustion reported in [#495](https://github.com/xiao-villamor/PrintStash/issues/495)
   has not been reproduced. The import scheduling and SQLite pool changes included
   in 0.15.1 mitigate likely contention, but do not establish a confirmed fix. Confirmation
@@ -82,6 +92,9 @@ for published builds. Anything marked beta here remains beta.
   separate pool defaults.
 
 - Docker Compose is the recommended install path.
+- The container image bundles SQLite 3.54.1. A source install uses its Python's
+  SQLite; versions before 3.51.3 carry the upstream
+  [WAL-reset corruption race](https://sqlite.org/wal.html#walresetbug).
 - SQLite and local disk are the default path and the best-tested path for home
   installs.
 - Local data and thumbnail roots are bound to the installation with a role-specific
@@ -102,8 +115,15 @@ for published builds. Anything marked beta here remains beta.
   AsyncSSH to preserve pinned-host-key and exclusive-create guarantees.
   Automated contracts run against SeaweedFS, Nextcloud and OpenSSH, but
   that is protocol evidence rather than certification of every Unraid,
-  Synology, TrueNAS, OpenMediaVault, QNAP, CasaOS or Proxmox release. Remote
-  sources are read-only; only mounted sources may use create-only write-back.
+  Synology, TrueNAS, OpenMediaVault, QNAP, CasaOS or Proxmox release. Every
+  source is read-only by default and new files of its Models go to the vault;
+  only a mounted source can switch on create-only write-back, which writes a root
+  marker into its folder.
+- A scan that finds every indexed file missing, or more than
+  `min(25, max(5, indexed ÷ 100))`, removes nothing until an administrator
+  approves that exact number. Moves are recognised only when the same bytes
+  (size and SHA-256) appear at a new path in the same scan; a file edited and
+  moved at once is removed and indexed again.
 - Remote backup profiles can replicate every locally committed archive to S3,
   WebDAV, SFTP or Google Drive. Restore revalidates the durable provider identity
   and archive hash. Google Drive is beta and cannot prove an immutable delete,
@@ -191,7 +211,7 @@ for published builds. Anything marked beta here remains beta.
 
 ## Data And Metadata
 
-- In the 0.16.0 preview, sliced Bambu Studio and OrcaSlicer 3MF exports can be browsed one G-code plate
+- Since 0.16.0, sliced Bambu Studio and OrcaSlicer 3MF exports can be browsed one G-code plate
   at a time in Model detail. Discovery is limited to 64 canonical
   `Metadata/plate_<N>.gcode` members and the configured 3MF preview limits.
   It does not require source meshes or a saved plate layout. Unsliced projects
@@ -247,12 +267,25 @@ for published builds. Anything marked beta here remains beta.
   models and preview images for review, and again when the selection is
   imported, so staging briefly needs room for those files uncompressed.
   Encrypted archives, links inside archives and multi-volume archives are not
-  read. A TAR archive must not unpack to more than the archive size limit
+  read. Archives inside the upload open as folders of the same review, up to
+  `VAULT_MAX_ARCHIVE_LAYERS` layers (3 by default, the upload being the first);
+  an inner archive that is encrypted, damaged, deeper, over a limit or in
+  another format is listed as not opened, with its reason, and its files
+  cannot be selected. The archive limits count every opened layer together,
+  and an opened inner archive briefly needs room in staging twice while the
+  review is assembled.
+  A TAR archive must not unpack to more than the archive size limit
   (`VAULT_MAX_ARCHIVE_UNCOMPRESSED_MB`) in total, counting files that are not
   models; sparse members, member types other than files, folders, links and
   devices, and names that are not UTF-8 are refused. Compressed RAR members need `bsdtar`, which the container image
   includes; uncompressed members are read without it. Browser captures and
   Pending Imports accept ZIP only.
+- A Library source that indexes the models inside its archives reads each
+  archive again whenever its size or modification time changes, and opening
+  one of its models extracts that model from the archive each time. On a remote
+  source both download the whole archive first, and an archive over 2 GiB is
+  skipped. Multi-volume archives and links inside archives are not read. A model
+  trashed from such an archive stays out until the archive itself changes.
 - The G-code toolpath viewer is a browser-side visualization aid. It is not a
   slicer-grade simulator and does not validate firmware-specific macros,
   acceleration, pressure advance, or printer safety. Previews retain all printable

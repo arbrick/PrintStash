@@ -25,6 +25,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AddGcodeRevisionModal } from "@/components/model-detail/add-revision-modal";
+import { listTasks, taskDetail } from "@/lib/task-center";
 import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
 import type { ModelRead } from "@/types";
 
@@ -114,6 +115,39 @@ afterEach(() => {
 });
 
 describe("AddGcodeRevisionModal", () => {
+  describe("where the revision is saved", () => {
+    function renderFor(librarySource: ModelRead["library_source"]) {
+      renderApp(
+        <AddGcodeRevisionModal
+          modelId={1}
+          modelName="Benchy"
+          librarySource={librarySource}
+          onClose={vi.fn<() => void>()}
+          onUploaded={vi.fn<(model: ModelRead) => void>()}
+        />,
+      );
+    }
+
+    it("names the vault when the Model's source is read-only", () => {
+      renderFor({ name: "NAS", writeback_enabled: false });
+
+      expect(screen.getByText("Saved to")).toBeInTheDocument();
+      expect(screen.getByText("The vault, because “NAS” is read-only")).toBeInTheDocument();
+    });
+
+    it("names the source when its write-back is on", () => {
+      renderFor({ name: "NAS", writeback_enabled: true });
+
+      expect(screen.getByText("NAS (library source)")).toBeInTheDocument();
+    });
+
+    it("says nothing for a Model stored in the vault", () => {
+      renderFor(null);
+
+      expect(screen.queryByText("Saved to")).toBeNull();
+    });
+  });
+
   describe("what it asks for", () => {
     it("says what a revision is for", () => {
       renderModal();
@@ -346,12 +380,12 @@ describe("AddGcodeRevisionModal", () => {
       expect(await screen.findByRole("alert")).toBeInTheDocument();
     });
 
-    it("explains that a remote source cannot take a revision", async () => {
+    it("explains that a read-only source cannot take the file", async () => {
       const user = userEvent.setup();
       renderModal({
         routes: {
           "POST /api/v1/models/1/gcode-revisions": json(
-            { detail: "remote_writeback_disabled" },
+            { detail: "library_source_read_only" },
             409,
           ),
         },
@@ -360,7 +394,9 @@ describe("AddGcodeRevisionModal", () => {
 
       await user.click(screen.getByRole("button", { name: /Add revision/ }));
 
-      expect(await screen.findByRole("alert")).toHaveTextContent("source is remote and read-only");
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "This Library source is read-only.",
+      );
     });
 
     it("leaves the modal open after a failure so the work is not lost", async () => {
@@ -377,6 +413,27 @@ describe("AddGcodeRevisionModal", () => {
 
       await screen.findByRole("alert");
       expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("names the refusal in the failed upload task", async () => {
+      // The task list words a failed task from its code; "[409] code" is not one.
+      const user = userEvent.setup();
+      renderModal({
+        routes: {
+          "POST /api/v1/models/1/gcode-revisions": json({ detail: "duplicate_revision" }, 409),
+        },
+      });
+      await choose(user, aGcodeFile());
+
+      await user.click(screen.getByRole("button", { name: /Add revision/ }));
+
+      await waitFor(() =>
+        expect(
+          listTasks()
+            .filter((task) => task.status === "failed")
+            .map(taskDetail),
+        ).toContain("This request could not be completed. Try again. Error: duplicate_revision"),
+      );
     });
   });
 

@@ -98,7 +98,8 @@
           "dependency_unavailable",
           "engine_unavailable",
           "legacy_configuration",
-          "unsupported_topology"
+          "unsupported_topology",
+          "unsupported_cpu"
         ],
         "title": "AnalyticsUnavailableReason",
         "type": "string"
@@ -264,6 +265,16 @@
         ],
         "title": "ApiKeyRead",
         "type": "object"
+      },
+      "ArchiveFormat": {
+        "enum": [
+          "zip",
+          "tar",
+          "7z",
+          "rar"
+        ],
+        "title": "ArchiveFormat",
+        "type": "string"
       },
       "ArchiveImageRead": {
         "properties": {
@@ -2384,6 +2395,18 @@
             "title": "Effective Direct",
             "type": "boolean"
           },
+          "geometry_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Derived-geometry revision the page depends on; set only when it filters by measured extent.",
+            "title": "Geometry Revision"
+          },
           "items": {
             "items": {
               "discriminator": {
@@ -2429,6 +2452,7 @@
           "total",
           "browse_revision",
           "authorization_revision",
+          "geometry_revision",
           "effective_direct"
         ],
         "title": "BrowsePage",
@@ -2443,17 +2467,33 @@
           "browse_revision": {
             "title": "Browse Revision",
             "type": "string"
+          },
+          "geometry_revision": {
+            "description": "Advanced by derived mesh measurements, which browse_revision ignores.",
+            "title": "Geometry Revision",
+            "type": "string"
           }
         },
         "required": [
           "browse_revision",
-          "authorization_revision"
+          "authorization_revision",
+          "geometry_revision"
         ],
         "title": "BrowseRevisionRead",
         "type": "object"
       },
       "BrowseThumbnail": {
         "properties": {
+          "bounding_box": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelBoundingBoxRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "model_id": {
             "title": "Model Id",
             "type": "integer"
@@ -2491,7 +2531,8 @@
         "required": [
           "previews",
           "model_id",
-          "thumbnail_url"
+          "thumbnail_url",
+          "bounding_box"
         ],
         "title": "BrowseThumbnail",
         "type": "object"
@@ -4725,6 +4766,87 @@
         "title": "CatalogInsight",
         "type": "object"
       },
+      "CatalogPanel": {
+        "additionalProperties": false,
+        "description": "Any other catalog metric, read with the filters that metric supports.",
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/SortDirection",
+            "default": "desc"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "catalog",
+            "title": "Kind",
+            "type": "string"
+          },
+          "material_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Type"
+          },
+          "metric": {
+            "$ref": "#/components/schemas/MetricKind"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "sort_by": {
+            "$ref": "#/components/schemas/ListSort",
+            "default": "value"
+          },
+          "width": {
+            "default": 1,
+            "enum": [
+              1,
+              2,
+              3
+            ],
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "metric"
+        ],
+        "title": "CatalogPanel",
+        "type": "object"
+      },
       "ChannelCreate": {
         "additionalProperties": false,
         "properties": {
@@ -4830,16 +4952,26 @@
             ],
             "title": "Last Delivered At"
           },
-          "last_error": {
+          "last_failure": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/NotificationFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_failure_http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Last Error"
+            "title": "Last Failure Http Status"
           },
           "last_status": {
             "anyOf": [
@@ -4886,7 +5018,8 @@
           "events",
           "printer_ids",
           "last_status",
-          "last_error",
+          "last_failure",
+          "last_failure_http_status",
           "last_delivered_at",
           "consecutive_failures"
         ],
@@ -6185,6 +6318,230 @@
         "title": "CultsConnectRequest",
         "type": "object"
       },
+      "DashboardCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "panels": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "by_printer": "#/components/schemas/PrinterPanel",
+                  "catalog": "#/components/schemas/CatalogPanel",
+                  "failure_causes": "#/components/schemas/FailureCausesPanel",
+                  "figure": "#/components/schemas/FigurePanel",
+                  "materials": "#/components/schemas/MaterialsPanel",
+                  "printers": "#/components/schemas/FleetPanel",
+                  "summary": "#/components/schemas/SummaryPanel",
+                  "trend": "#/components/schemas/TrendPanel"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TrendPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FigurePanel"
+                },
+                {
+                  "$ref": "#/components/schemas/SummaryPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FleetPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/PrinterPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FailureCausesPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/MaterialsPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/CatalogPanel"
+                }
+              ]
+            },
+            "maxItems": 24,
+            "title": "Panels",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "DashboardCreate",
+        "type": "object"
+      },
+      "DashboardMeasure": {
+        "description": "What a trend or a figure counts.",
+        "enum": [
+          "completed_prints",
+          "failed_prints",
+          "success_rate",
+          "print_hours",
+          "filament_kg",
+          "print_cost"
+        ],
+        "title": "DashboardMeasure",
+        "type": "string"
+      },
+      "DashboardRead": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "panels": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "by_printer": "#/components/schemas/PrinterPanel",
+                  "catalog": "#/components/schemas/CatalogPanel",
+                  "failure_causes": "#/components/schemas/FailureCausesPanel",
+                  "figure": "#/components/schemas/FigurePanel",
+                  "materials": "#/components/schemas/MaterialsPanel",
+                  "printers": "#/components/schemas/FleetPanel",
+                  "summary": "#/components/schemas/SummaryPanel",
+                  "trend": "#/components/schemas/TrendPanel"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TrendPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FigurePanel"
+                },
+                {
+                  "$ref": "#/components/schemas/SummaryPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FleetPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/PrinterPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FailureCausesPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/MaterialsPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/CatalogPanel"
+                }
+              ]
+            },
+            "title": "Panels",
+            "type": "array"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "panels",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "DashboardRead",
+        "type": "object"
+      },
+      "DashboardUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "panels": {
+            "anyOf": [
+              {
+                "items": {
+                  "discriminator": {
+                    "mapping": {
+                      "by_printer": "#/components/schemas/PrinterPanel",
+                      "catalog": "#/components/schemas/CatalogPanel",
+                      "failure_causes": "#/components/schemas/FailureCausesPanel",
+                      "figure": "#/components/schemas/FigurePanel",
+                      "materials": "#/components/schemas/MaterialsPanel",
+                      "printers": "#/components/schemas/FleetPanel",
+                      "summary": "#/components/schemas/SummaryPanel",
+                      "trend": "#/components/schemas/TrendPanel"
+                    },
+                    "propertyName": "kind"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/TrendPanel"
+                    },
+                    {
+                      "$ref": "#/components/schemas/FigurePanel"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SummaryPanel"
+                    },
+                    {
+                      "$ref": "#/components/schemas/FleetPanel"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PrinterPanel"
+                    },
+                    {
+                      "$ref": "#/components/schemas/FailureCausesPanel"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MaterialsPanel"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CatalogPanel"
+                    }
+                  ]
+                },
+                "maxItems": 24,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Panels"
+          }
+        },
+        "title": "DashboardUpdate",
+        "type": "object"
+      },
       "Days": {
         "properties": {
           "days": {
@@ -6399,7 +6756,9 @@
           "previews",
           "thumbnail",
           "toolpath",
-          "viewer_stl"
+          "viewer_stl",
+          "canonical_3mf",
+          "project_conversion"
         ],
         "title": "DerivativeKind",
         "type": "string"
@@ -7357,6 +7716,16 @@
         "title": "ExecutorRead",
         "type": "object"
       },
+      "ExternalLibraryArchiveMode": {
+        "description": "What a library source's archive files (ZIP, 7z, RAR, tar) become.\n\nA listed archive is shown in the folder that holds it and can be\ndownloaded from the source. An indexed archive is also read, without\nbeing copied or changed, and the models inside it are indexed where they\nlie, the archive and its folders becoming collections.",
+        "enum": [
+          "ignore",
+          "list",
+          "index"
+        ],
+        "title": "ExternalLibraryArchiveMode",
+        "type": "string"
+      },
       "ExternalLibraryCollectionMode": {
         "description": "How a scanned file's NAS subfolder maps to a vault Collection.",
         "enum": [
@@ -7426,6 +7795,82 @@
         "title": "FailureCategory",
         "type": "string"
       },
+      "FailureCausesPanel": {
+        "additionalProperties": false,
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/SortDirection",
+            "default": "desc"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "failure_causes",
+            "title": "Kind",
+            "type": "string"
+          },
+          "material_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Type"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "sort_by": {
+            "$ref": "#/components/schemas/ListSort",
+            "default": "value"
+          },
+          "width": {
+            "default": 1,
+            "enum": [
+              1,
+              2,
+              3
+            ],
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ],
+        "title": "FailureCausesPanel",
+        "type": "object"
+      },
       "FailureDomainDeclarationInput": {
         "additionalProperties": false,
         "properties": {
@@ -7441,6 +7886,79 @@
           "failure_domain"
         ],
         "title": "FailureDomainDeclarationInput",
+        "type": "object"
+      },
+      "FigurePanel": {
+        "additionalProperties": false,
+        "description": "One measure over the whole period, against the period before.",
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "figure",
+            "title": "Kind",
+            "type": "string"
+          },
+          "material_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Type"
+          },
+          "measure": {
+            "$ref": "#/components/schemas/DashboardMeasure"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "width": {
+            "default": 1,
+            "enum": [
+              1,
+              2,
+              3
+            ],
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "measure"
+        ],
+        "title": "FigurePanel",
         "type": "object"
       },
       "FilamentProfileCreate": {
@@ -8222,6 +8740,63 @@
           "color_hex"
         ],
         "title": "FleetLoadedSlot",
+        "type": "object"
+      },
+      "FleetPanel": {
+        "additionalProperties": false,
+        "description": "Every printer against the fleet's success rate, with its daily rate.",
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "printers",
+            "title": "Kind",
+            "type": "string"
+          },
+          "material_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Type"
+          },
+          "width": {
+            "default": 1,
+            "enum": [
+              1,
+              2,
+              3
+            ],
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ],
+        "title": "FleetPanel",
         "type": "object"
       },
       "FleetPeriod": {
@@ -9694,6 +10269,11 @@
             "title": "Created At",
             "type": "string"
           },
+          "data_unreadable": {
+            "default": false,
+            "title": "Data Unreadable",
+            "type": "boolean"
+          },
           "display_title": {
             "anyOf": [
               {
@@ -10192,6 +10772,7 @@
           "filament_drift",
           "maintenance_drift",
           "printer_degradation",
+          "printer_failure",
           "model_failure",
           "filament_waste",
           "cost_drift",
@@ -10527,9 +11108,11 @@
           "backups.create",
           "backups.retry_destination",
           "backups.trash_gc",
+          "derivatives.canonical_3mf",
           "derivatives.gcode",
           "derivatives.mesh",
           "derivatives.previews",
+          "derivatives.project_conversion",
           "derivatives.plates",
           "derivatives.project_profile",
           "derivatives.toolpath",
@@ -10553,6 +11136,7 @@
           "notifications.deliver",
           "notifications.retention",
           "printing.dispatch",
+          "printing.history_sync",
           "search.caption",
           "search.caption_queue",
           "search.expand",
@@ -10986,6 +11570,7 @@
           "maintenance",
           "network",
           "notify",
+          "periodic",
           "printing",
           "reconcile",
           "search",
@@ -11159,6 +11744,11 @@
       "LibraryCreate": {
         "additionalProperties": false,
         "properties": {
+          "archive_mode": {
+            "$ref": "#/components/schemas/ExternalLibraryArchiveMode",
+            "default": "ignore",
+            "description": "``list`` shows each archive file (ZIP, 7z, RAR, tar) in its folder for download; ``index`` also indexes the models inside each archive (and the archives inside it, up to the archive layer limit) where they lie, the archive and its folders becoming collections; ``ignore`` leaves archives out. Archives are never changed or copied into the Vault."
+          },
           "collection_mode": {
             "$ref": "#/components/schemas/ExternalLibraryCollectionMode",
             "default": "mirror"
@@ -11273,6 +11863,20 @@
       },
       "LibraryRead": {
         "properties": {
+          "approved_removal_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved Removal Count"
+          },
+          "archive_mode": {
+            "$ref": "#/components/schemas/ExternalLibraryArchiveMode"
+          },
           "binding_reason": {
             "anyOf": [
               {
@@ -11369,6 +11973,17 @@
             "title": "Name",
             "type": "string"
           },
+          "pending_removal_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Removal Count"
+          },
           "root_enrollable": {
             "title": "Root Enrollable",
             "type": "boolean"
@@ -11434,8 +12049,11 @@
           "binding_state",
           "binding_reason",
           "root_enrollable",
+          "pending_removal_count",
+          "approved_removal_count",
           "collection_mode",
           "target_collection_id",
+          "archive_mode",
           "last_scanned_at",
           "last_scan_status",
           "last_scan_summary"
@@ -11457,6 +12075,22 @@
           "source_key"
         ],
         "title": "LibraryRediscover",
+        "type": "object"
+      },
+      "LibraryRemovalApproval": {
+        "additionalProperties": false,
+        "properties": {
+          "expected": {
+            "description": "The pending removal count being approved, as last read.",
+            "exclusiveMinimum": 0.0,
+            "title": "Expected",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected"
+        ],
+        "title": "LibraryRemovalApproval",
         "type": "object"
       },
       "LibraryRootEnrollment": {
@@ -11489,6 +12123,17 @@
       "LibraryUpdate": {
         "additionalProperties": false,
         "properties": {
+          "archive_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExternalLibraryArchiveMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "``list`` shows each archive file (ZIP, 7z, RAR, tar) in its folder for download; ``index`` also indexes the models inside each archive (and the archives inside it, up to the archive layer limit) where they lie, the archive and its folders becoming collections; ``ignore`` leaves archives out. Archives are never changed or copied into the Vault."
+          },
           "collection_mode": {
             "anyOf": [
               {
@@ -11581,6 +12226,18 @@
                 "type": "null"
               }
             ]
+          },
+          "writeback_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mounted sources only. True writes a marker into the folder and lets new files of its Models be written there (create-only); false makes the source read-only again and leaves the marker in place.",
+            "title": "Writeback Enabled"
           }
         },
         "title": "LibraryUpdate",
@@ -11592,6 +12249,14 @@
           "multipart"
         ],
         "title": "LibraryView",
+        "type": "string"
+      },
+      "ListSort": {
+        "enum": [
+          "value",
+          "name"
+        ],
+        "title": "ListSort",
         "type": "string"
       },
       "LoginRequest": {
@@ -12226,6 +12891,21 @@
             ],
             "title": "Spool Name"
           },
+          "spool_plan": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PlannedSpoolWrite"
+                },
+                "maxItems": 64,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Plan"
+          },
           "started_at": {
             "anyOf": [
               {
@@ -12592,6 +13272,82 @@
           "label"
         ],
         "title": "MaterialToolWrite",
+        "type": "object"
+      },
+      "MaterialsPanel": {
+        "additionalProperties": false,
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/SortDirection",
+            "default": "desc"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "materials",
+            "title": "Kind",
+            "type": "string"
+          },
+          "material_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Type"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "sort_by": {
+            "$ref": "#/components/schemas/ListSort",
+            "default": "value"
+          },
+          "width": {
+            "default": 1,
+            "enum": [
+              1,
+              2,
+              3
+            ],
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ],
+        "title": "MaterialsPanel",
         "type": "object"
       },
       "MeasuredVolumeRead": {
@@ -13107,6 +13863,7 @@
           "print_outcomes",
           "success_rate",
           "failures_by_category",
+          "failures_by_printer",
           "print_hours",
           "print_filament_kg",
           "print_cost",
@@ -13135,6 +13892,33 @@
         "title": "MetricKind",
         "type": "string"
       },
+      "MetricLabels": {
+        "properties": {
+          "collections": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Collections",
+            "type": "object"
+          },
+          "models": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "object"
+          },
+          "printers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Printers",
+            "type": "object"
+          }
+        },
+        "title": "MetricLabels",
+        "type": "object"
+      },
       "MetricProjectionObservation": {
         "properties": {
           "generation": {
@@ -13151,6 +13935,74 @@
           "pending_fact_changes"
         ],
         "title": "MetricProjectionObservation",
+        "type": "object"
+      },
+      "MetricReportRead": {
+        "description": "One catalog metric over a period, grouped by its keys, with their names.",
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From"
+          },
+          "labels": {
+            "$ref": "#/components/schemas/MetricLabels"
+          },
+          "metric": {
+            "$ref": "#/components/schemas/MetricKind"
+          },
+          "projection": {
+            "$ref": "#/components/schemas/MetricProjectionObservation"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/MetricRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To"
+          }
+        },
+        "required": [
+          "metric",
+          "from",
+          "to",
+          "as_of",
+          "projection",
+          "rows",
+          "labels"
+        ],
+        "title": "MetricReportRead",
         "type": "object"
       },
       "MetricRow": {
@@ -14314,6 +15166,25 @@
         "title": "ModelFilters",
         "type": "object"
       },
+      "ModelLibrarySourceRead": {
+        "description": "The Library source a Model's files are indexed from.\n\n``writeback_enabled`` false means new revisions and files of the Model are\nstored in the vault, because the source is read-only.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "writeback_enabled": {
+            "title": "Writeback Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "writeback_enabled"
+        ],
+        "title": "ModelLibrarySourceRead",
+        "type": "object"
+      },
       "ModelListItem": {
         "properties": {
           "bounding_box": {
@@ -14609,6 +15480,17 @@
             "title": "Artifact Evidence",
             "type": "string"
           },
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -14727,6 +15609,24 @@
           "metadata": {
             "$ref": "#/components/schemas/PrintJobReportedMetadataRead"
           },
+          "planned_spools": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedSpoolRead"
+            },
+            "title": "Planned Spools",
+            "type": "array"
+          },
+          "plate_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plate Index"
+          },
           "printer_id": {
             "anyOf": [
               {
@@ -14755,6 +15655,13 @@
           "remote_filename": {
             "title": "Remote Filename",
             "type": "string"
+          },
+          "reported_spools": {
+            "items": {
+              "$ref": "#/components/schemas/ReportedSpoolRead"
+            },
+            "title": "Reported Spools",
+            "type": "array"
           },
           "reproducibility": {
             "$ref": "#/components/schemas/PrintJobReproducibilityRead"
@@ -14840,6 +15747,10 @@
           "file_id",
           "remote_filename",
           "state",
+          "planned_spools",
+          "reported_spools",
+          "plate_index",
+          "batch_id",
           "created_at"
         ],
         "title": "ModelPrintJobRead",
@@ -15070,6 +15981,16 @@
           "id": {
             "title": "Id",
             "type": "integer"
+          },
+          "library_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelLibrarySourceRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "title": "Name",
@@ -16631,6 +17552,21 @@
         ],
         "title": "NotCalculatedVolumeRead",
         "type": "object"
+      },
+      "NotificationFailure": {
+        "description": "Why the last notification attempt failed.\n\nStored instead of the receiver's own text, which can echo webhook URLs or\ntokens. The UI translates each value; HTTP failures also keep the status.",
+        "enum": [
+          "render_failed",
+          "blocked_host",
+          "http",
+          "timeout",
+          "unreachable",
+          "transport",
+          "cancelled",
+          "insight_subscription_withdrawn"
+        ],
+        "title": "NotificationFailure",
+        "type": "string"
       },
       "NotificationSettingsRead": {
         "properties": {
@@ -18528,6 +19464,121 @@
         "title": "OutlinerView",
         "type": "string"
       },
+      "OverviewRead": {
+        "properties": {
+          "customized": {
+            "title": "Customized",
+            "type": "boolean"
+          },
+          "panels": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "by_printer": "#/components/schemas/PrinterPanel",
+                  "catalog": "#/components/schemas/CatalogPanel",
+                  "failure_causes": "#/components/schemas/FailureCausesPanel",
+                  "figure": "#/components/schemas/FigurePanel",
+                  "materials": "#/components/schemas/MaterialsPanel",
+                  "printers": "#/components/schemas/FleetPanel",
+                  "summary": "#/components/schemas/SummaryPanel",
+                  "trend": "#/components/schemas/TrendPanel"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TrendPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FigurePanel"
+                },
+                {
+                  "$ref": "#/components/schemas/SummaryPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FleetPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/PrinterPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FailureCausesPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/MaterialsPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/CatalogPanel"
+                }
+              ]
+            },
+            "title": "Panels",
+            "type": "array"
+          }
+        },
+        "required": [
+          "panels",
+          "customized"
+        ],
+        "title": "OverviewRead",
+        "type": "object"
+      },
+      "OverviewUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "panels": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "by_printer": "#/components/schemas/PrinterPanel",
+                  "catalog": "#/components/schemas/CatalogPanel",
+                  "failure_causes": "#/components/schemas/FailureCausesPanel",
+                  "figure": "#/components/schemas/FigurePanel",
+                  "materials": "#/components/schemas/MaterialsPanel",
+                  "printers": "#/components/schemas/FleetPanel",
+                  "summary": "#/components/schemas/SummaryPanel",
+                  "trend": "#/components/schemas/TrendPanel"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TrendPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FigurePanel"
+                },
+                {
+                  "$ref": "#/components/schemas/SummaryPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FleetPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/PrinterPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/FailureCausesPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/MaterialsPanel"
+                },
+                {
+                  "$ref": "#/components/schemas/CatalogPanel"
+                }
+              ]
+            },
+            "maxItems": 24,
+            "title": "Panels",
+            "type": "array"
+          }
+        },
+        "required": [
+          "panels"
+        ],
+        "title": "OverviewUpdate",
+        "type": "object"
+      },
       "PancakeConfig": {
         "properties": {
           "checked_at": {
@@ -18904,6 +19955,107 @@
           "plan_digest"
         ],
         "title": "PlanRequest",
+        "type": "object"
+      },
+      "PlannedSpoolRead": {
+        "properties": {
+          "spool_filament_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Filament Id"
+          },
+          "spool_id": {
+            "title": "Spool Id",
+            "type": "integer"
+          },
+          "spool_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Name"
+          },
+          "tool_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Index"
+          }
+        },
+        "required": [
+          "tool_index",
+          "spool_id",
+          "spool_name",
+          "spool_filament_id"
+        ],
+        "title": "PlannedSpoolRead",
+        "type": "object"
+      },
+      "PlannedSpoolWrite": {
+        "additionalProperties": false,
+        "description": "One planned spool. No ``tool_index`` means the whole print.",
+        "properties": {
+          "spool_filament_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Filament Id"
+          },
+          "spool_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Spool Id",
+            "type": "integer"
+          },
+          "spool_name": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Name"
+          },
+          "tool_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Index"
+          }
+        },
+        "required": [
+          "spool_id"
+        ],
+        "title": "PlannedSpoolWrite",
         "type": "object"
       },
       "PlateEstimate": {
@@ -20236,6 +21388,30 @@
         "title": "PrintJobReproducibilityRead",
         "type": "object"
       },
+      "PrintJobSpoolsRead": {
+        "properties": {
+          "planned": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedSpoolRead"
+            },
+            "title": "Planned",
+            "type": "array"
+          },
+          "reported": {
+            "items": {
+              "$ref": "#/components/schemas/ReportedSpoolRead"
+            },
+            "title": "Reported",
+            "type": "array"
+          }
+        },
+        "required": [
+          "planned",
+          "reported"
+        ],
+        "title": "PrintJobSpoolsRead",
+        "type": "object"
+      },
       "PrintJobState": {
         "enum": [
           "queued",
@@ -20854,6 +22030,11 @@
           },
           "can_cancel": {
             "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "can_import_history": {
+            "default": false,
+            "title": "Can Import History",
             "type": "boolean"
           },
           "can_list_files": {
@@ -21672,6 +22853,87 @@
           "slots"
         ],
         "title": "PrinterMaterialStateRead",
+        "type": "object"
+      },
+      "PrinterMeasure": {
+        "description": "The measures the catalog totals per printer; print hours are not among them.",
+        "enum": [
+          "completed_prints",
+          "failed_prints",
+          "success_rate",
+          "filament_kg",
+          "print_cost"
+        ],
+        "title": "PrinterMeasure",
+        "type": "string"
+      },
+      "PrinterPanel": {
+        "additionalProperties": false,
+        "description": "One measure for each printer, side by side.",
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/SortDirection",
+            "default": "desc"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "by_printer",
+            "title": "Kind",
+            "type": "string"
+          },
+          "material_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Type"
+          },
+          "measure": {
+            "$ref": "#/components/schemas/PrinterMeasure"
+          },
+          "sort_by": {
+            "$ref": "#/components/schemas/ListSort",
+            "default": "value"
+          },
+          "width": {
+            "default": 1,
+            "enum": [
+              1,
+              2,
+              3
+            ],
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "measure"
+        ],
+        "title": "PrinterPanel",
         "type": "object"
       },
       "PrinterPermissionRead": {
@@ -23015,6 +24277,16 @@
             ],
             "title": "Printer"
           },
+          "slicer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectSlicer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "wall_loops": {
             "anyOf": [
               {
@@ -23035,10 +24307,20 @@
           "layer_height_mm",
           "wall_loops",
           "infill_percent",
-          "plates"
+          "plates",
+          "slicer"
         ],
         "title": "ProjectProfile",
         "type": "object"
+      },
+      "ProjectSlicer": {
+        "description": "The slicers whose projects PrintStash can tell apart and convert.",
+        "enum": [
+          "bambu_studio",
+          "orca_slicer"
+        ],
+        "title": "ProjectSlicer",
+        "type": "string"
       },
       "ProvenanceCaptureSummaryRead": {
         "properties": {
@@ -23580,6 +24862,21 @@
             ],
             "title": "Spool Name"
           },
+          "spool_plan": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PlannedSpoolWrite"
+                },
+                "maxItems": 64,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Plan"
+          },
           "strategy": {
             "$ref": "#/components/schemas/RoutingStrategy",
             "default": "manual"
@@ -23936,6 +25233,48 @@
         "title": "RelatedProfilesRead",
         "type": "object"
       },
+      "ReportedSpoolRead": {
+        "properties": {
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "spool_filament_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Filament Id"
+          },
+          "spool_id": {
+            "title": "Spool Id",
+            "type": "integer"
+          },
+          "spool_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Name"
+          }
+        },
+        "required": [
+          "provider",
+          "spool_id",
+          "spool_name",
+          "spool_filament_id"
+        ],
+        "title": "ReportedSpoolRead",
+        "type": "object"
+      },
       "RetainRequest": {
         "properties": {
           "remove_credentials": {
@@ -24117,6 +25456,15 @@
         },
         "title": "RunCreate",
         "type": "object"
+      },
+      "SamplingSource": {
+        "enum": [
+          "default",
+          "environment",
+          "settings"
+        ],
+        "title": "SamplingSource",
+        "type": "string"
       },
       "SavedViewCreate": {
         "additionalProperties": false,
@@ -25014,6 +26362,7 @@
       },
       "SendToPrinter": {
         "additionalProperties": false,
+        "description": "Upload (and optionally start) an Artifact.\n\nSpool labels are caller-supplied (the UI already has the spool list) and\ncached for readable history without a backend Spoolman round-trip.",
         "properties": {
           "compatibility_policy": {
             "$ref": "#/components/schemas/CompatibilityPolicy",
@@ -25081,6 +26430,21 @@
               }
             ],
             "title": "Spool Name"
+          },
+          "spool_plan": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PlannedSpoolWrite"
+                },
+                "maxItems": 64,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Plan"
           },
           "start_print": {
             "default": false,
@@ -25515,6 +26879,16 @@
             ],
             "title": "Storage Provider Config"
           },
+          "telemetry_sampling": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetupTelemetrySampling"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "thumb_dir": {
             "anyOf": [
               {
@@ -25851,6 +27225,16 @@
             "title": "Storage Choice Required",
             "type": "boolean"
           },
+          "telemetry_sampling": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetupTelemetryStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "unavailable_reason": {
             "anyOf": [
               {
@@ -26120,6 +27504,48 @@
         "title": "SetupStorageRequest",
         "type": "object"
       },
+      "SetupTelemetrySampling": {
+        "additionalProperties": false,
+        "description": "Whether and how often printer telemetry is sampled, chosen in the wizard.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "interval": {
+            "$ref": "#/components/schemas/TelemetryInterval"
+          }
+        },
+        "required": [
+          "enabled",
+          "interval"
+        ],
+        "title": "SetupTelemetrySampling",
+        "type": "object"
+      },
+      "SetupTelemetryStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "interval": {
+            "$ref": "#/components/schemas/TelemetryInterval"
+          }
+        },
+        "required": [
+          "enabled",
+          "interval",
+          "available"
+        ],
+        "title": "SetupTelemetryStatus",
+        "type": "object"
+      },
       "ShareLinkCreate": {
         "properties": {
           "allow_download": {
@@ -26313,6 +27739,31 @@
         "title": "SlicedGeometry",
         "type": "string"
       },
+      "SlicerLinkRead": {
+        "description": "A short-lived, login-free URL for \"Open in slicer\".\n\n``converted_for`` names the slicer the linked project was converted for;\n``None`` links the original Artifact.",
+        "properties": {
+          "converted_for": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectSlicer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "converted_for"
+        ],
+        "title": "SlicerLinkRead",
+        "type": "object"
+      },
       "SlicerProfilePage": {
         "properties": {
           "items": {
@@ -26441,6 +27892,101 @@
           "days"
         ],
         "title": "SnoozeInsight",
+        "type": "object"
+      },
+      "SortDirection": {
+        "enum": [
+          "asc",
+          "desc"
+        ],
+        "title": "SortDirection",
+        "type": "string"
+      },
+      "SourceArchivePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SourceArchiveRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "description": "Archives in the folder, across every page.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "SourceArchivePage",
+        "type": "object"
+      },
+      "SourceArchiveRead": {
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The folder's collection; null at the library root.",
+            "title": "Collection Id"
+          },
+          "format": {
+            "$ref": "#/components/schemas/ArchiveFormat"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "library_id": {
+            "title": "Library Id",
+            "type": "integer"
+          },
+          "library_name": {
+            "title": "Library Name",
+            "type": "string"
+          },
+          "modified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the source last changed it; null when the source does not say.",
+            "title": "Modified At"
+          },
+          "name": {
+            "description": "The archive's file name in its folder.",
+            "title": "Name",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "format",
+          "size_bytes",
+          "modified_at",
+          "collection_id",
+          "library_id",
+          "library_name"
+        ],
+        "title": "SourceArchiveRead",
         "type": "object"
       },
       "SourceImageRead": {
@@ -26648,6 +28194,19 @@
         "title": "SpoolShortageEvidence",
         "type": "object"
       },
+      "SpoolmanFailure": {
+        "description": "Why a Spoolman request failed: a closed set the API and UI can branch on.",
+        "enum": [
+          "disabled",
+          "not_configured",
+          "timeout",
+          "unreachable",
+          "transport",
+          "http"
+        ],
+        "title": "SpoolmanFailure",
+        "type": "string"
+      },
       "SpoolmanStatus": {
         "properties": {
           "base_url": {
@@ -26684,18 +28243,28 @@
           "error": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/SpoolmanFailure"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Error"
+            ]
           },
           "has_api_key": {
             "default": false,
             "title": "Has Api Key",
             "type": "boolean"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
           },
           "native_hook_detected": {
             "default": false,
@@ -27509,6 +29078,75 @@
         "title": "SubjectType",
         "type": "string"
       },
+      "SummaryPanel": {
+        "additionalProperties": false,
+        "description": "The period's headline figures in one strip, each against the period before.",
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "summary",
+            "title": "Kind",
+            "type": "string"
+          },
+          "material_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Type"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "width": {
+            "default": 1,
+            "enum": [
+              1,
+              2,
+              3
+            ],
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ],
+        "title": "SummaryPanel",
+        "type": "object"
+      },
       "TagCreate": {
         "additionalProperties": false,
         "properties": {
@@ -27573,6 +29211,17 @@
         "title": "TagSetUpdate",
         "type": "object"
       },
+      "TelemetryInterval": {
+        "description": "The sampling interval an administrator can choose.\n\nEach sample is one Job and one row per printer, so the interval sets the\nidle cost of telemetry: 5 s is twelve Jobs a minute, 60 s is one.",
+        "enum": [
+          "5s",
+          "15s",
+          "30s",
+          "60s"
+        ],
+        "title": "TelemetryInterval",
+        "type": "string"
+      },
       "TelemetryPrinterState": {
         "enum": [
           "printing",
@@ -27582,6 +29231,32 @@
         ],
         "title": "TelemetryPrinterState",
         "type": "string"
+      },
+      "TelemetrySampling": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "interval": {
+            "$ref": "#/components/schemas/TelemetryInterval"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SamplingSource"
+          }
+        },
+        "required": [
+          "enabled",
+          "interval",
+          "source",
+          "available"
+        ],
+        "title": "TelemetrySampling",
+        "type": "object"
       },
       "TelemetrySeries": {
         "properties": {
@@ -27945,6 +29620,16 @@
         "title": "ThermalEvidence",
         "type": "object"
       },
+      "ThumbnailSupersample": {
+        "description": "Studio cover supersampling, applied up to the profile's small-output width.\n\nLarger outputs keep the profile's large factor. ``2x`` is the profile's\nhistorical small factor and renders byte-identically to the default.",
+        "enum": [
+          "1x",
+          "1.5x",
+          "2x"
+        ],
+        "title": "ThumbnailSupersample",
+        "type": "string"
+      },
       "TimeBucketRead": {
         "properties": {
           "bucket": {
@@ -28227,6 +29912,95 @@
         "title": "TrashedSourceFileRead",
         "type": "object"
       },
+      "TrendChart": {
+        "enum": [
+          "line",
+          "bars"
+        ],
+        "title": "TrendChart",
+        "type": "string"
+      },
+      "TrendPanel": {
+        "additionalProperties": false,
+        "description": "One measure per calendar bucket, on every printer or on one.",
+        "properties": {
+          "chart": {
+            "$ref": "#/components/schemas/TrendChart"
+          },
+          "collection_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "trend",
+            "title": "Kind",
+            "type": "string"
+          },
+          "material_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Type"
+          },
+          "measure": {
+            "$ref": "#/components/schemas/DashboardMeasure"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "step": {
+            "$ref": "#/components/schemas/CalendarGrain"
+          },
+          "width": {
+            "default": 1,
+            "enum": [
+              1,
+              2,
+              3
+            ],
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "measure",
+          "step",
+          "chart"
+        ],
+        "title": "TrendPanel",
+        "type": "object"
+      },
       "TunePrinter": {
         "additionalProperties": false,
         "properties": {
@@ -28345,6 +30119,23 @@
           "expected"
         ],
         "title": "UpdateRetention",
+        "type": "object"
+      },
+      "UpdateTelemetrySampling": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "interval": {
+            "$ref": "#/components/schemas/TelemetryInterval"
+          }
+        },
+        "required": [
+          "enabled",
+          "interval"
+        ],
+        "title": "UpdateTelemetrySampling",
         "type": "object"
       },
       "UrlIngestRequest": {
@@ -28692,6 +30483,11 @@
             "additionalProperties": true,
             "title": "Details",
             "type": "object"
+          },
+          "details_unreadable": {
+            "default": false,
+            "title": "Details Unreadable",
+            "type": "boolean"
           },
           "id": {
             "title": "Id",
@@ -29104,6 +30900,9 @@
             "title": "Manual Local Backup Enabled",
             "type": "boolean"
           },
+          "model_thumbnail_supersample": {
+            "$ref": "#/components/schemas/ThumbnailSupersample"
+          },
           "model_thumbnail_width": {
             "default": 640,
             "title": "Model Thumbnail Width",
@@ -29233,6 +31032,11 @@
             "title": "Storage Provider Config",
             "type": "object"
           },
+          "storage_provider_unreadable": {
+            "default": false,
+            "title": "Storage Provider Unreadable",
+            "type": "boolean"
+          },
           "storage_tier": {
             "default": "unguarded",
             "title": "Storage Tier",
@@ -29272,7 +31076,8 @@
           "prefer_rendered_3mf_preview",
           "preview_look",
           "preview_floor_grid",
-          "pricing_defaults"
+          "pricing_defaults",
+          "model_thumbnail_supersample"
         ],
         "title": "VaultConfigRead",
         "type": "object"
@@ -29492,6 +31297,16 @@
               }
             ],
             "title": "Manual Local Backup Enabled"
+          },
+          "model_thumbnail_supersample": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThumbnailSupersample"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "model_thumbnail_width": {
             "anyOf": [
@@ -30374,7 +32189,7 @@
     }
   },
   "info": {
-    "description": "Self-hosted, Plex-style asset management for 3D printing workflows. Stages 1–3: headless API, OrcaSlicer ingestion, categories/tags, and Klipper/Moonraker integration with live state + print history.",
+    "description": "Self-hosted 3D printing workspace, from model library to printer: Models and Revisions, slicer ingestion, printers, filament, and print history.",
     "title": "PrintStash"
   },
   "openapi": "3.1.0",
@@ -31330,6 +33145,269 @@
         ]
       }
     },
+    "/api/v1/analytics/dashboards": {
+      "get": {
+        "operationId": "list_dashboards_api_v1_analytics_dashboards_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DashboardRead"
+                  },
+                  "title": "Response List Dashboards Api V1 Analytics Dashboards Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List the current user's dashboards",
+        "tags": [
+          "analytics"
+        ]
+      },
+      "post": {
+        "operationId": "create_dashboard_api_v1_analytics_dashboards_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DashboardCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Create a dashboard",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/v1/analytics/dashboards/overview": {
+      "delete": {
+        "operationId": "reset_overview_api_v1_analytics_dashboards_overview_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OverviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Return the current user's overview to the default panels",
+        "tags": [
+          "analytics"
+        ]
+      },
+      "get": {
+        "operationId": "read_overview_api_v1_analytics_dashboards_overview_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OverviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read the current user's Statistics overview",
+        "tags": [
+          "analytics"
+        ]
+      },
+      "put": {
+        "operationId": "save_overview_api_v1_analytics_dashboards_overview_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OverviewUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OverviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Replace the panels of the current user's overview",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/v1/analytics/dashboards/{dashboard_id}": {
+      "delete": {
+        "operationId": "delete_dashboard_api_v1_analytics_dashboards__dashboard_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dashboard_id",
+            "required": true,
+            "schema": {
+              "title": "Dashboard Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Delete a dashboard",
+        "tags": [
+          "analytics"
+        ]
+      },
+      "patch": {
+        "operationId": "update_dashboard_api_v1_analytics_dashboards__dashboard_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dashboard_id",
+            "required": true,
+            "schema": {
+              "title": "Dashboard Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DashboardUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Rename a dashboard or replace its panels",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
     "/api/v1/analytics/fleet/history": {
       "get": {
         "operationId": "fleet_history_api_v1_analytics_fleet_history_get",
@@ -31866,6 +33944,193 @@
           }
         ],
         "summary": "Schedule Insight Maintenance",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/v1/analytics/metrics/{metric}": {
+      "get": {
+        "operationId": "metric_report_api_v1_analytics_metrics__metric__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "metric",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MetricKind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "printer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Printer Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "collection_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Collection Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "material_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Material Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "spool_filament_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Spool Filament Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "slicer_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Slicer Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/MetricReportRead"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MonthlyAnalyticsUnavailable"
+                    }
+                  ],
+                  "title": "Response Metric Report Api V1 Analytics Metrics  Metric  Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read one statistics catalog metric over a period",
         "tags": [
           "analytics"
         ]
@@ -32535,6 +34800,76 @@
           }
         ],
         "summary": "Change the telemetry retention policy",
+        "tags": [
+          "analytics"
+        ]
+      }
+    },
+    "/api/v1/analytics/telemetry/sampling": {
+      "get": {
+        "operationId": "telemetry_sampling_api_v1_analytics_telemetry_sampling_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetrySampling"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read whether and how often printer telemetry is sampled",
+        "tags": [
+          "analytics"
+        ]
+      },
+      "put": {
+        "operationId": "set_telemetry_sampling_api_v1_analytics_telemetry_sampling_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTelemetrySampling"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetrySampling"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Turn printer telemetry on or off and choose its interval",
         "tags": [
           "analytics"
         ]
@@ -38137,6 +40472,52 @@
         ]
       }
     },
+    "/api/v1/files/{file_id}/canonical-3mf": {
+      "get": {
+        "description": "A geometry-only, Deflate-compressed 3MF in millimetres: one object per unique mesh and one build item per placement, without slicer settings, thumbnails or metadata. The first request records demand and returns 202 while a background Job prepares it; later requests return the package, or 422 with the reason it could not be made. The original stays unchanged. 501 means this server was built without the native 3MF writer.",
+        "operationId": "file_as_canonical_3mf_api_v1_files__file_id__canonical_3mf_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Download an STL or 3MF Artifact as a compact canonical 3MF",
+        "tags": [
+          "files"
+        ]
+      }
+    },
     "/api/v1/files/{file_id}/derivatives": {
       "get": {
         "description": "Every derivative kind that applies to the Artifact (metadata, thumbnail, toolpath, and requested viewer STL) with its state. `pending` means no attempt exists yet at the current recipe, so every value the kind supplies is still unknown.",
@@ -38746,6 +41127,52 @@
         ]
       }
     },
+    "/api/v1/files/{file_id}/project-conversion": {
+      "get": {
+        "description": "The project with its geometry, plates, embedded profiles and settings, rewriting the settings the two slicers represent differently. The first request records demand and returns 202 while a background Job prepares it; later requests return the project, or 422 with the reason it could not be converted (`not_a_slicer_project`, `sliced_project`, `signed_project`, `unsupported_project_setting`, …). The original stays unchanged. 501 means this server was built without the converter.",
+        "operationId": "file_as_project_conversion_api_v1_files__file_id__project_conversion_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Download an OrcaSlicer or Bambu Studio project for the other slicer",
+        "tags": [
+          "files"
+        ]
+      }
+    },
     "/api/v1/files/{file_id}/project-profile": {
       "get": {
         "operationId": "file_project_profile_api_v1_files__file_id__project_profile_get",
@@ -38795,7 +41222,7 @@
     },
     "/api/v1/files/{file_id}/slicer-url": {
       "get": {
-        "description": "Returns a short-lived download URL the slicer (OrcaSlicer, Bambu Studio, …) can fetch without the user's login session. The token is in the path and the original filename is last, so the URL ends in the file's extension and the slicer detects the format.",
+        "description": "Returns a short-lived download URL the slicer (OrcaSlicer, Bambu Studio, …) can fetch without the user's login session. The token is in the path and the original filename is last, so the URL ends in the file's extension and the slicer detects the format. With `slicer`, an OrcaSlicer project opened in Bambu Studio, or a Bambu Studio project opened in OrcaSlicer, is converted first: 202 while the conversion is prepared, 422 with the reason it was refused, and `converted_for` names the slicer the URL's project was converted for.",
         "operationId": "slicer_download_url_api_v1_files__file_id__slicer_url_get",
         "parameters": [
           {
@@ -38806,6 +41233,22 @@
               "title": "File Id",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "slicer",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectSlicer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Slicer"
+            }
           }
         ],
         "responses": {
@@ -38813,10 +41256,68 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Slicer Download Url Api V1 Files  File Id  Slicer Url Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SlicerLinkRead"
                 }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "description": "The converted project is being prepared"
+          },
+          "422": {
+            "description": "The project could not be converted"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Signed, login-free download URL for opening in a slicer",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/v1/files/{file_id}/slicer/{slicer_token}/project-conversion/{filename}": {
+      "get": {
+        "description": "Streams the OrcaSlicer or Bambu Studio project converted for the other slicer, as `slicer-url` hands it out. The token governs access as for the original; 404 means the conversion is not ready.",
+        "operationId": "slicer_project_conversion_download_api_v1_files__file_id__slicer__slicer_token__project_conversion__filename__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "slicer_token",
+            "required": true,
+            "schema": {
+              "title": "Slicer Token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "title": "Filename",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             },
             "description": "Successful Response"
@@ -38832,12 +41333,7 @@
             "description": "Validation Error"
           }
         },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
-        "summary": "Signed, login-free download URL for opening in a slicer",
+        "summary": "Login-free download of a converted project for opening in a slicer",
         "tags": [
           "files"
         ]
@@ -40187,6 +42683,54 @@
           }
         ],
         "summary": "Retry Queue Job",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
+    "/api/v1/fleet/queue/{job_id}/spools": {
+      "get": {
+        "description": "The previous selection a repeat of this attempt starts from.",
+        "operationId": "get_job_spools_api_v1_fleet_queue__job_id__spools_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintJobSpoolsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read an attempt's planned and printer-reported spools",
         "tags": [
           "fleet"
         ]
@@ -42258,6 +44802,7 @@
     },
     "/api/v1/jobs": {
       "get": {
+        "description": "A review manifest (archive entries, page files, collection members) is listed without its items; read the whole result from `GET /api/v1/jobs/{job_id}`.",
         "operationId": "list_jobs_api_v1_jobs_get",
         "parameters": [
           {
@@ -42835,8 +45380,67 @@
         ]
       }
     },
+    "/api/v1/libraries/{library_id}/removals/approve": {
+      "post": {
+        "description": "A scan that would remove more indexed files than the absence guard allows changes nothing and records ``pending_removal_count``. Approving that exact count lets the next full scan, queued here, remove at most that many; it blocks again if more are missing by then.",
+        "operationId": "approve_removals_api_v1_libraries__library_id__removals_approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "library_id",
+            "required": true,
+            "schema": {
+              "title": "Library Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryRemovalApproval"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Approve the removals a blocked scan proposed",
+        "tags": [
+          "external-libraries"
+        ]
+      }
+    },
     "/api/v1/libraries/{library_id}/root/enroll": {
       "post": {
+        "description": "Writes the root marker (the folder must be writable) and turns ``writeback_enabled`` on. Equivalent to PATCH writeback_enabled=true with the root path confirmed.",
         "operationId": "enroll_root_api_v1_libraries__library_id__root_enroll_post",
         "parameters": [
           {
@@ -42886,7 +45490,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Explicitly enroll or re-enroll an external root",
+        "summary": "Switch write-back on for a mounted source, enrolling its exact root",
         "tags": [
           "external-libraries"
         ]
@@ -47913,7 +50517,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Fetch and import matching print history from a Moonraker printer",
+        "summary": "Fetch and import matching print history from a printer",
         "tags": [
           "models"
         ]
@@ -58105,6 +60709,127 @@
         "summary": "List Profile Settings",
         "tags": [
           "slicer-profiles"
+        ]
+      }
+    },
+    "/api/v1/source-archives": {
+      "get": {
+        "description": "Archives Library sources hold in one folder, by name. Omit ``collection_id`` for the library root, which lists archives to administrators only.",
+        "operationId": "list_source_archives_api_v1_source_archives_get",
+        "parameters": [
+          {
+            "description": "The folder's collection; omit for the root.",
+            "in": "query",
+            "name": "collection_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The folder's collection; omit for the root.",
+              "title": "Collection Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceArchivePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List one folder's archive files",
+        "tags": [
+          "source-archives"
+        ]
+      }
+    },
+    "/api/v1/source-archives/{archive_id}/download": {
+      "get": {
+        "description": "Streams the archive's bytes from the source. 410 when it is gone from the source, 409 when it changed since the last scan.",
+        "operationId": "download_source_archive_api_v1_source_archives__archive_id__download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "archive_id",
+            "required": true,
+            "schema": {
+              "title": "Archive Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Download an archive file from its Library source",
+        "tags": [
+          "source-archives"
         ]
       }
     },

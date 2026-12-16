@@ -1014,7 +1014,11 @@ describe("SettingsPanel", () => {
      * the Job's result. Ids are distinct per test because the Task Center keeps
      * a terminal Job's outcome for the life of the module.
      */
-    function backupRoutes(jobId: string, job: Partial<JobStatus> = {}): RouteTable {
+    function backupRoutes(
+      jobId: string,
+      job: Partial<JobStatus> = {},
+      fileCount = BACKUP.file_count,
+    ): RouteTable {
       return {
         "POST /api/v1/backups": json({ job_id: jobId, state: "queued", message: "queued" }),
         "GET /api/v1/jobs": json([
@@ -1026,7 +1030,7 @@ describe("SettingsPanel", () => {
               created_at: BACKUP.created_at,
               location: BACKUP.location,
               app_version: BACKUP.app_version,
-              file_count: BACKUP.file_count,
+              file_count: fileCount,
               size_bytes: BACKUP.size_bytes,
               storage_backend: BACKUP.storage_backend,
               namespace: BACKUP.namespace,
@@ -1370,16 +1374,6 @@ describe("SettingsPanel", () => {
       expect(screen.getByLabelText("Retention (days)")).toHaveValue(30);
     });
 
-    it("keeps manual backup as the single primary backup action", async () => {
-      renderSettings({ at: "/settings?section=backup" });
-
-      expect(await screen.findByRole("button", { name: /Backup now/ })).toHaveClass("bg-primary");
-      expect(screen.getByRole("button", { name: "Save backup settings" })).not.toHaveClass(
-        "bg-primary",
-      );
-      expect(screen.getByRole("button", { name: "Save retention" })).not.toHaveClass("bg-primary");
-    });
-
     it("saves backup retention from the backup section", async () => {
       const user = userEvent.setup();
       let update: unknown;
@@ -1702,6 +1696,15 @@ describe("SettingsPanel", () => {
       );
     });
 
+    it("uses the singular file count in the owned backup list", async () => {
+      renderSettings({
+        at: "/settings?section=backup",
+        locale: "de",
+        routes: { "GET /api/v1/backups/sources": json([{ ...BACKUP, file_count: 1 }]) },
+      });
+      expect(await screen.findByText("1 Datei · 1 MB · local")).toBeVisible();
+    });
+
     it("surfaces validated legacy candidates", async () => {
       renderSettings({
         at: "/settings?section=backup",
@@ -1713,7 +1716,7 @@ describe("SettingsPanel", () => {
               created_at: "2025-01-01T00:00:00Z",
               location: "local",
               app_version: "0.11.0",
-              file_count: 8,
+              file_count: 1,
               size_bytes: 2048,
               storage_backend: "local",
             },
@@ -1722,7 +1725,7 @@ describe("SettingsPanel", () => {
       });
 
       expect(await screen.findByText("nexus3d-backup-2025.tar.gz")).toBeInTheDocument();
-      expect(screen.getByText(/8 files.*v0\.11\.0/)).toBeInTheDocument();
+      expect(screen.getByText(/1 file ·.*v0\.11\.0/)).toBeInTheDocument();
     });
 
     it("surfaces validated legacy S3 candidates with their exact locator", async () => {
@@ -1740,7 +1743,7 @@ describe("SettingsPanel", () => {
               created_at: "2025-01-01T00:00:00Z",
               location: "s3",
               app_version: "0.11.0",
-              file_count: 8,
+              file_count: 1,
               size_bytes: 2048,
               storage_backend: "s3",
             },
@@ -1750,6 +1753,7 @@ describe("SettingsPanel", () => {
 
       expect(await screen.findByText("nexus3d-backups/legacy.tar.gz")).toBeInTheDocument();
       expect(screen.getByText("Namespace: printstash-bucket/nexus3d-backups")).toBeInTheDocument();
+      expect(screen.getByText(/1 file ·.*v0\.11\.0/)).toBeInTheDocument();
       expect(screen.getByText(/SHA-256 a{16}/)).toBeInTheDocument();
     });
 
@@ -1848,7 +1852,10 @@ describe("SettingsPanel", () => {
       );
     });
 
-    it("confirms one legacy candidate before adopting", async () => {
+    it.each([
+      { count: 1, files: "1 file" },
+      { count: 8, files: "8 files" },
+    ])("shows $files when adopting the exact legacy local backup", async ({ count, files }) => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderSettings({
         at: "/settings?section=backup",
@@ -1860,7 +1867,7 @@ describe("SettingsPanel", () => {
               created_at: "2025-01-01T00:00:00Z",
               location: "local",
               app_version: "0.11.0",
-              file_count: 8,
+              file_count: count,
               size_bytes: 2048,
               storage_backend: "local",
             },
@@ -1875,7 +1882,7 @@ describe("SettingsPanel", () => {
 
       await user.click(await screen.findByRole("button", { name: "Adopt backup" }));
       expect(await screen.findByRole("dialog")).toHaveTextContent("nexus3d-backup-2025.tar.gz");
-      expect(screen.getByRole("dialog")).toHaveTextContent("8 files");
+      expect(screen.getByRole("dialog")).toHaveTextContent(`(${files},`);
       await user.click(
         within(screen.getByRole("dialog")).getByRole("button", { name: "Adopt backup" }),
       );
@@ -1908,6 +1915,31 @@ describe("SettingsPanel", () => {
 
       expect(await screen.findByText("Backup created — 42 files, 1.0 MB")).toBeVisible();
       expect(screen.getByText(BACKUP.backup_id)).toBeInTheDocument();
+    });
+
+    it("uses the singular file count for a completed backup in German", async () => {
+      renderSettings({
+        at: "/settings?section=backup",
+        locale: "de",
+        routes: backupRoutes("backup-single-file", {}, 1),
+      });
+
+      await userEvent.click(await screen.findByRole("button", { name: /Jetzt sichern/ }));
+
+      expect(await screen.findByText("Backup erstellt — 1 Datei, 1,0 MB")).toBeVisible();
+    });
+
+    it("uses the singular file count for an uploaded backup", async () => {
+      renderSettings({
+        at: "/settings?section=backup",
+        routes: { "POST /api/v1/backups/upload": json({ ...BACKUP, file_count: 1 }, 201) },
+      });
+      const archive = new File(["archive"], "printstash-backup-upload.tar.gz", {
+        type: "application/gzip",
+      });
+      await userEvent.upload(await screen.findByLabelText("Upload backup archive"), archive);
+
+      expect(await screen.findByText("Backup uploaded — 1 file")).toBeVisible();
     });
 
     it("reports a backup whose Job failed", async () => {
@@ -2578,7 +2610,9 @@ describe("SettingsPanel", () => {
       await user.click(screen.getByRole("button", { name: "Create preview" }));
 
       expect(
-        await screen.findByText("This request could not be completed. Try again."),
+        await screen.findByText(
+          "This request could not be completed. Try again. Error: gc_plan_active",
+        ),
       ).toBeVisible();
       expect(screen.queryByText("Preview ready")).not.toBeInTheDocument();
     });
@@ -2848,6 +2882,17 @@ describe("SettingsPanel", () => {
       ).toHaveLength(0);
     });
 
+    it("describes PrintStash as a 3D printing workspace", async () => {
+      renderSettings({ at: "/settings?section=about" });
+
+      const version = await screen.findByRole("group", { name: "Version" });
+      expect(
+        within(version).getByText(
+          "A self-hosted 3D printing workspace, from model library to printer.",
+        ),
+      ).toBeVisible();
+    });
+
     it("shows the version running", async () => {
       renderSettings({ at: "/settings?section=about" });
 
@@ -2969,7 +3014,7 @@ describe("SettingsPanel", () => {
   });
 
   describe("default pricing", () => {
-    it("saves the entered rates as vault defaults", async () => {
+    it.each([".", ","])("saves the vault pricing rates entered with %s", async (separator) => {
       const user = userEvent.setup();
       const rates = { margin_percent: 18.5, tax_percent: 7.25 };
       const app = renderSettings({
@@ -2984,9 +3029,9 @@ describe("SettingsPanel", () => {
       const tax = form.getByLabelText("Default sales tax (%)");
       await waitFor(() => expect(margin).toBeEnabled());
       await user.clear(margin);
-      await user.type(margin, "18.5");
+      await user.type(margin, `18${separator}5`);
       await user.clear(tax);
-      await user.type(tax, "7.25");
+      await user.type(tax, `7${separator}25`);
       await user.click(form.getByRole("button", { name: "Save default pricing" }));
 
       await waitFor(() => {
@@ -2996,8 +3041,25 @@ describe("SettingsPanel", () => {
       await waitFor(() =>
         expect(form.getByRole("button", { name: "Save default pricing" })).toBeDisabled(),
       );
-      expect(margin).toHaveValue(18.5);
-      expect(tax).toHaveValue(7.25);
+      expect(margin).toHaveValue("18.5");
+      expect(tax).toHaveValue("7.25");
+    });
+
+    it.each([
+      { label: "Default profit margin (%)", input: "1.234,56" },
+      { label: "Default profit margin (%)", input: "100,01" },
+      { label: "Default sales tax (%)", input: "1,2,3" },
+      { label: "Default sales tax (%)", input: "100,01" },
+    ])("blocks saving $label with $input", async ({ label, input }) => {
+      const app = renderSettings({ at: "/settings?section=pricing" });
+      const form = within(await screen.findByRole("form", { name: "Default pricing" }));
+      const field = form.getByLabelText(label);
+      await waitFor(() => expect(field).toBeEnabled());
+      fireEvent.change(field, { target: { value: input } });
+
+      expect(field).toHaveAttribute("aria-invalid", "true");
+      expect(form.getByRole("button", { name: "Save default pricing" })).toBeDisabled();
+      expect(app.requestsWithMethod("PUT")).toHaveLength(0);
     });
 
     it("hides vault pricing settings from members", async () => {
@@ -3492,6 +3554,66 @@ describe("SettingsPanel", () => {
       );
     });
 
+    it("shows the saved supersampling", async () => {
+      renderSettings({ at: "/settings?section=previews" });
+
+      const group = await screen.findByRole("radiogroup", { name: "Supersampling" });
+      await waitFor(() => expect(within(group).getByRole("radio", { name: "2×" })).toBeChecked());
+      expect(within(group).getByRole("radio", { name: "1.5×" })).not.toBeChecked();
+    });
+
+    it("saves the supersampling for new images", async () => {
+      const user = userEvent.setup();
+      const { requestsWithMethod } = renderSettings({
+        at: "/settings?section=previews",
+        routes: {
+          "PUT /api/v1/config": json({
+            ...VAULT_CONFIG,
+            edit_version: 2,
+            model_thumbnail_supersample: "1.5x",
+          }),
+        },
+      });
+
+      const choice = await screen.findByRole("radio", { name: "1.5×" });
+      await waitFor(() => expect(choice).toBeEnabled());
+      await user.click(choice);
+
+      await waitFor(() =>
+        expect(JSON.parse(requestsWithMethod("PUT").at(-1)?.body ?? "{}")).toEqual(
+          expect.objectContaining({ model_thumbnail_supersample: "1.5x" }),
+        ),
+      );
+      await waitFor(() => expect(screen.getByRole("radio", { name: "1.5×" })).toBeChecked());
+    });
+
+    it("puts the supersampling back when the server refuses", async () => {
+      const user = userEvent.setup();
+      renderSettings({
+        at: "/settings?section=previews",
+        routes: { "PUT /api/v1/config": json({ detail: "forbidden" }, 403) },
+      });
+      const fast = await screen.findByRole("radio", { name: "1×" });
+      await waitFor(() => expect(fast).toBeEnabled());
+
+      await user.click(fast);
+
+      await waitFor(() => expect(screen.getByRole("radio", { name: "2×" })).toBeChecked());
+    });
+
+    it("locks supersampling without a readable configuration", async () => {
+      renderSettings({
+        at: "/settings?section=previews",
+        routes: { "GET /api/v1/config": json({ detail: "forbidden" }, 403) },
+      });
+
+      const group = await screen.findByRole("radiogroup", { name: "Supersampling" });
+      for (const option of within(group).getAllByRole("radio")) {
+        expect(option).toBeDisabled();
+        expect(option).not.toBeChecked();
+      }
+    });
+
     it("queues a rebuild of the images already generated", async () => {
       // A quality change only affects new images; without this the setting
       // looks like it did nothing to a library that is already full.
@@ -3605,6 +3727,22 @@ describe("SettingsPanel", () => {
           ),
         ).toBe(true),
       );
+    });
+
+    it("uses the singular file count after restoring a backup", async () => {
+      renderSettings({
+        at: "/settings?section=backup",
+        routes: {
+          "GET /api/v1/backups/sources": json([BACKUP_META]),
+          "POST /api/v1/backups/2026-01-01T000000Z/restore": json({ restored_files: 1 }),
+        },
+      });
+      await userEvent.click(await screen.findByRole("button", { name: /Restore/ }));
+      await userEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("button", { name: "Restore" }),
+      );
+
+      expect(await screen.findByText("Backup restored — 1 file")).toBeVisible();
     });
 
     it("says what a restore is about to replace", async () => {

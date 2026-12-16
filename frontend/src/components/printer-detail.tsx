@@ -47,8 +47,9 @@ import {
   usePrinterFileMutation,
 } from "@/features/printers/queries";
 import { getSessionVersion } from "@/lib/session-transport";
-import { ApiError, userMessage } from "@/lib/errors";
+import { ApiError, parseApiError, userMessage } from "@/lib/errors";
 import { isLoggedIn, onAuthChange } from "@/lib/auth-store";
+import { copyText } from "@/lib/clipboard";
 import { toast } from "@/lib/toast";
 import { PrintInsights } from "@/components/print-insights";
 import { useRequireAuth } from "@/lib/use-require-auth";
@@ -98,7 +99,7 @@ import {
 } from "@/features/printers/controls";
 import { useMachineSetup } from "@/features/printers/materials";
 import { usePrinterHeaterHistory } from "@/features/printers/inspection";
-import { PrinterBedSurface } from "@/components/printer-bed-surface";
+import { PrinterBedSurface, type CommandResult } from "@/components/printer-bed-surface";
 import {
   activePrintState,
   emptyHeaterHistory,
@@ -127,6 +128,37 @@ const PRINTER_TABS = [
   "settings",
 ] as const;
 type PrinterTab = (typeof PRINTER_TABS)[number];
+
+type CommandSuccess = MessageDescriptor | { target: number };
+
+type CommandOutcome =
+  | { kind: "success"; message: CommandSuccess }
+  | Extract<CommandResult, { kind: "error" }>;
+
+function displayCommandReceipts(
+  outcomes: Partial<Record<keyof CommandReceipts, CommandOutcome>>,
+): CommandReceipts {
+  const receipts: CommandReceipts = {};
+  for (const key of Object.keys(outcomes)) {
+    // SAFETY: the keys are printer command panels or the emergency stop.
+    const panel = key as keyof CommandReceipts;
+    const outcome = outcomes[panel];
+    if (!outcome) continue;
+    if (outcome.kind === "error") {
+      receipts[panel] = { kind: "error", message: userMessage(outcome.error) };
+      continue;
+    }
+    const { message } = outcome;
+    receipts[panel] = {
+      kind: "success",
+      message:
+        "target" in message
+          ? uiText("Target command sent for {value1} °C", { value1: formatNumber(message.target) })
+          : uiText(message.key, message.values),
+    };
+  }
+  return receipts;
+}
 
 function allowedPrinterTab(tab: string | null, printer: PrinterRead | null): PrinterTab {
   const requested = PRINTER_TABS.find((candidate) => candidate === tab);
@@ -232,7 +264,10 @@ function PrinterDetailView({
   const [addJobOpen, setAddJobOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [machineBusy, setMachineBusy] = useState<PrinterCommandPanel | null>(null);
-  const [receipts, setReceipts] = useState<CommandReceipts>({});
+  const [outcomes, setOutcomes] = useState<Partial<Record<keyof CommandReceipts, CommandOutcome>>>(
+    {},
+  );
+  const receipts = displayCommandReceipts(outcomes);
   const commandPending = useRef<symbol | null>(null);
   const emergencyStopPending = useRef<symbol | null>(null);
   const [emergencyStopBusy, setEmergencyStopBusy] = useState(false);
@@ -414,8 +449,8 @@ function PrinterDetailView({
   async function machineAction<T>(
     key: PrinterCommandPanel,
     fn: () => Promise<T>,
-    success: MessageDescriptor,
-    report?: (kind: "success" | "error", message: string) => void,
+    success: CommandSuccess,
+    report?: (result: CommandResult) => void,
   ) {
     if (!auth.isAuthenticated) {
       auth.showAuthRequiredToast();
@@ -426,18 +461,18 @@ function PrinterDetailView({
     commandPending.current = operation;
     const version = lifetime.current;
     setMachineBusy(key);
-    setReceipts((previous) => ({ ...previous, [key]: undefined }));
+    setOutcomes((previous) => ({ ...previous, [key]: undefined }));
     try {
       await fn();
       if (version !== lifetime.current) return;
-      const message = uiText(success.key, success.values);
-      if (report) report("success", message);
-      else setReceipts((previous) => ({ ...previous, [key]: { kind: "success", message } }));
+      if (report) report({ kind: "success" });
+      else
+        setOutcomes((previous) => ({ ...previous, [key]: { kind: "success", message: success } }));
     } catch (e) {
       if (version !== lifetime.current) return;
-      const message = userMessage(e);
-      if (report) report("error", message);
-      else setReceipts((previous) => ({ ...previous, [key]: { kind: "error", message } }));
+      const result: CommandResult = { kind: "error", error: parseApiError(e) };
+      if (report) report(result);
+      else setOutcomes((previous) => ({ ...previous, [key]: result }));
     } finally {
       if (commandPending.current === operation) {
         commandPending.current = null;
@@ -494,17 +529,19 @@ function PrinterDetailView({
     emergencyStopPending.current = operation;
     const version = lifetime.current;
     setEmergencyStopBusy(true);
-    setReceipts((previous) => ({ ...previous, emergency: undefined }));
+    setOutcomes((previous) => ({ ...previous, emergency: undefined }));
     try {
       await emergencyStopPrinter(printerId);
       if (version === lifetime.current) {
-        const message = uiText("Emergency stop command sent");
-        setReceipts((previous) => ({ ...previous, emergency: { kind: "success", message } }));
+        const message = uiMessage("Emergency stop command sent");
+        setOutcomes((previous) => ({ ...previous, emergency: { kind: "success", message } }));
       }
     } catch (error) {
       if (version === lifetime.current) {
-        const message = userMessage(error);
-        setReceipts((previous) => ({ ...previous, emergency: { kind: "error", message } }));
+        setOutcomes((previous) => ({
+          ...previous,
+          emergency: { kind: "error", error: parseApiError(error) },
+        }));
       }
     } finally {
       if (emergencyStopPending.current === operation) {
@@ -1081,14 +1118,15 @@ function PrinterDetailView({
                                   machineAction(
                                     panel,
                                     () => setPrinterTemperature(printerId, heater, target),
-                                    uiMessage("Target command sent for {value1} °C", {
-                                      value1: formatNumber(target),
-                                    }),
-                                    (kind, message) => {
-                                      if (kind === "success") clear();
-                                      setReceipts((previous) => ({
+                                    { target },
+                                    (result) => {
+                                      if (result.kind === "success") clear();
+                                      setOutcomes((previous) => ({
                                         ...previous,
-                                        [panel]: { kind, message },
+                                        [panel]:
+                                          result.kind === "success"
+                                            ? { kind: "success", message: { target } }
+                                            : result,
                                       }));
                                     },
                                   )
@@ -1236,7 +1274,7 @@ async function copyProviderJson(data: ProviderJsonObject | PrinterDiagnostics) {
   try {
     const text = JSON.stringify(data, null, 2);
     if (text === undefined) throw new Error("provider_json_missing");
-    await navigator.clipboard.writeText(text);
+    await copyText(text);
     toast.success(uiText("migration.copied"));
   } catch {
     toast.error(uiText("Could not copy JSON."));
@@ -1434,8 +1472,7 @@ export function PrinterSettings({
       onSaved?.();
     } catch (err) {
       if (!current()) return;
-      const message = err instanceof Error ? err.message : "Could not save printer settings";
-      setError(message);
+      setError(userMessage(err));
       toast.error(err);
     }
   }

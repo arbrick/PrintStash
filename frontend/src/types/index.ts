@@ -18,6 +18,7 @@ export type {
   FileRevisionStatus,
   CollectionRole,
   FileRevisionUpdate,
+  ModelLibrarySource,
   ModelRead,
   ModelPrinterFileRead,
   ModelPrinterPresenceRead,
@@ -66,6 +67,9 @@ export type {
   ArchiveIntake,
   ArchiveEntry,
   ArchiveManifest,
+  ArchiveSkipReason,
+  ExpandedArchive,
+  SkippedArchive,
   ModelFile,
   ModelFilesManifest,
   CollectionMember,
@@ -195,6 +199,7 @@ export type {
   ExternalLibrary,
   ExternalLibraryCreate,
   ExternalLibraryUpdate,
+  ExternalLibraryArchiveMode,
   ExternalLibraryCollectionMode,
   ExternalLibraryWatchMode,
   ExternalLibraryFsKind,
@@ -202,6 +207,9 @@ export type {
   ExternalLibraryScanSummary,
   ExternalLibraryRootEnrollment,
   LibrarySourceKind,
+  SourceArchive,
+  SourceArchiveFormat,
+  SourceArchivePage,
   StorageConnectionPurpose,
   StorageConnectionConfiguration,
   StorageConnectionConfigurationValue,
@@ -218,9 +226,22 @@ export type {
   NotificationChannelUpdate,
   NotificationTestResult,
   NotificationDelivery,
+  NotificationFailure,
 } from "./notifications";
 
-export type { SpoolmanStatus, SpoolmanUpdate, SpoolmanTestResult, SpoolRead } from "./spoolman";
+export type {
+  SpoolmanFailure,
+  SpoolmanStatus,
+  SpoolmanUpdate,
+  SpoolmanTestResult,
+  SpoolRead,
+} from "./spoolman";
+export type {
+  PlannedSpoolRead,
+  PlannedSpoolWrite,
+  PrintJobSpoolsRead,
+  ReportedSpoolRead,
+} from "./print-spools";
 
 export type {
   VaultAuditFinding,

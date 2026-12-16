@@ -37,7 +37,9 @@ from app.api.v1 import (
     setup,
     share,
     slicer_profiles,
+    source_archives,
     spoolman,
+    statistics_dashboards,
     storage,
     storage_connections,
     system,
@@ -53,6 +55,7 @@ from app.bootstrap.optional_features import (
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(health.router)
 api_router.include_router(analytics.router)
+api_router.include_router(statistics_dashboards.router)
 api_router.include_router(setup.router)
 api_router.include_router(storage.router)
 api_router.include_router(vault_migration.router)
@@ -92,6 +95,7 @@ api_router.include_router(artifact_cache.router)
 api_router.include_router(mesh_workers.router)
 api_router.include_router(artifact_uploads.router)
 api_router.include_router(external_libraries.router)
+api_router.include_router(source_archives.router)
 api_router.include_router(fleet.router)
 api_router.include_router(notifications.router)
 api_router.include_router(spoolman.router)

@@ -34,7 +34,7 @@ from app.db.models import (
 )
 from app.modules.identity import printer_rbac, rbac
 from app.modules.media.sliced_gcode import selected_plate
-from app.modules.printing import materials, production_costing, tool_maps
+from app.modules.printing import materials, print_spools, production_costing, tool_maps
 from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     upsert_printer_file,
@@ -100,6 +100,8 @@ async def send_to_printer(
     if not provider.capabilities.accepts_format(artifact_format):
         raise OperationError("artifact_format_not_supported", kind=ErrorKind.CONFLICT)
     _require_file_role(session, current_user, f, CollectionRole.EDIT)
+    plan = payload.requested_plan()
+    print_spools.check_plan(session, payload.file_id, plan)
     plate_index = await asyncio.to_thread(selected_plate, f, payload.plate_index)
     tool_map = payload.tool_map
     filament_types = None
@@ -165,9 +167,6 @@ async def send_to_printer(
         if native_project and payload.start_print
         else None,
         plate_index=plate_index,
-        spool_id=payload.spool_id,
-        spool_name=payload.spool_name,
-        spool_filament_id=payload.spool_filament_id,
         tool_map=tool_map,
         compatibility_policy=payload.compatibility_policy,
         material_override_by=(
@@ -181,9 +180,11 @@ async def send_to_printer(
             else None
         ),
     )
+    session.add(job)
+    session.flush()
+    print_spools.stage_plan(session, job, plan)
     if payload.start_print:
         production_costing.launch_job_cost(session, p, job, f)
-    session.add(job)
     session.commit()
     session.refresh(job)
 
