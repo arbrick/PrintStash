@@ -17,11 +17,14 @@
 
 import { describe, expect, it } from "vitest";
 
+import { printerArtwork } from "@/lib/orca-printer-images";
+
 import type { PrinterProvider } from "@/types";
 import type { PrinterVariant } from "@/types/printers";
 
 import {
   PRINTER_SETUP_OPTIONS,
+  defaultModelForSetupKind,
   providerAddress,
   providerLabel,
   setupProviderFields,
@@ -50,13 +53,7 @@ const EXPECTED_SETUP_CATALOG: readonly SetupCatalogRow[] = [
     "elegoo_neptune4",
     "Elegoo Neptune 4 / Moonraker",
   ],
-  [
-    "snapmaker_u1",
-    "Snapmaker U1 (beta)",
-    "moonraker",
-    "snapmaker_u1",
-    "Snapmaker U1 / Moonraker",
-  ],
+  ["snapmaker_u1", "Snapmaker U1 (beta)", "moonraker", "snapmaker_u1", "Snapmaker U1 / Moonraker"],
   ["prusalink", "PrusaLink (beta)", "prusalink", null, "PrusaLink"],
   ["octoprint", "OctoPrint (beta)", "octoprint", null, "OctoPrint"],
   [
@@ -98,6 +95,16 @@ describe("setupProviderFields", () => {
       provider: "elegoo_centauri",
       provider_variant: "elegoo_centauri_carbon_2",
     });
+  });
+});
+
+describe("defaultModelForSetupKind", () => {
+  it.each(EXPECTED_SETUP_CATALOG)("resolves the default model for %s", (kind) => {
+    expect(defaultModelForSetupKind(kind)).toBe(kind === "snapmaker_u1" ? "Snapmaker U1" : null);
+  });
+
+  it("offers no default when the model has no cover image", () => {
+    expect(defaultModelForSetupKind("snapmaker_u1", () => printerArtwork(null))).toBeNull();
   });
 });
 

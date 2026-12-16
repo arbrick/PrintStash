@@ -27,6 +27,16 @@ describe("printerArtwork", () => {
     );
   });
 
+  it("maps the Snapmaker U1 to its OrcaSlicer cover", () => {
+    expect(printerArtwork("Snapmaker U1")).toEqual({
+      imageUrl:
+        "https://raw.githubusercontent.com/SoftFever/OrcaSlicer/main/resources/profiles/Snapmaker/Snapmaker%20U1_cover.png",
+      sourceUrl:
+        "https://github.com/SoftFever/OrcaSlicer/blob/main/resources/profiles/Snapmaker/Snapmaker%20U1_cover.png",
+      source: "orca",
+    });
+  });
+
   it("uses local artwork for custom models", () => {
     expect(printerArtwork("Homebrew CoreXY")).toEqual({
       imageUrl: "/images/printers/generic-fdm.png",
