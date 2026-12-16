@@ -33,6 +33,7 @@ import { PrintersPage } from "@/components/printers-list";
 import { writePrinterCardImagePreference } from "@/lib/printer-card-display";
 import { AuthContext, type AuthState } from "@/lib/auth-context";
 import { queryKeys } from "@/lib/query-client";
+import { PRINTER_MODEL_OPTIONS } from "@/lib/printer-providers";
 import type {
   FleetSummary,
   PrintJobRead,
@@ -336,6 +337,99 @@ describe("PrinterSetupForm", () => {
     });
   });
 
+  describe("printer model preselection", () => {
+    async function fillU1() {
+      await openForm();
+      await userEvent.type(screen.getByLabelText("Printer name"), "U1");
+      await userEvent.selectOptions(screen.getByLabelText("Integration"), "snapmaker_u1");
+      await userEvent.type(screen.getByLabelText("Printer URL"), "192.168.1.60");
+    }
+
+    async function submittedPayload(): Promise<PrinterCreate> {
+      await userEvent.click(screen.getAllByRole("button", { name: /^add printer$/i }).at(-1)!);
+      await waitFor(() => expect(requestsWithMethod("POST")).toHaveLength(1));
+      return JSON.parse(requestsWithMethod("POST")[0]!.body);
+    }
+
+    it("submits the preselected Snapmaker U1 for the U1 integration", async () => {
+      await fillU1();
+      expect(screen.getByText("Snapmaker U1")).toBeVisible();
+      expect(await submittedPayload()).toMatchObject({ model_name: "Snapmaker U1" });
+    });
+
+    it("marks the preselected model in the picker under a Snapmaker group", async () => {
+      await fillU1();
+      await userEvent.click(screen.getByRole("button", { name: "Choose printer model" }));
+      const group = screen.getByRole("region", { name: "Snapmaker" });
+      expect(within(group).getByRole("button", { name: "Snapmaker U1" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+    });
+
+    it.each(["moonraker", "elegoo_neptune4"])("submits no model for %s", async (kind) => {
+      await openForm();
+      await userEvent.type(screen.getByLabelText("Printer name"), "Other");
+      await userEvent.selectOptions(screen.getByLabelText("Integration"), kind);
+      await userEvent.type(screen.getByLabelText(/^(Moonraker|Printer) URL$/), "192.168.1.61");
+      expect(await submittedPayload()).not.toHaveProperty("model_name");
+    });
+
+    it("drops the preselection when the integration changes away from the U1", async () => {
+      await fillU1();
+      await userEvent.selectOptions(screen.getByLabelText("Integration"), "moonraker");
+      await userEvent.type(screen.getByLabelText("Moonraker URL"), "192.168.1.61");
+      expect(screen.queryByText("Snapmaker U1")).not.toBeInTheDocument();
+      expect(await submittedPayload()).not.toHaveProperty("model_name");
+    });
+
+    it("keeps a model picked before choosing the U1 integration", async () => {
+      await openForm();
+      await userEvent.click(screen.getByRole("button", { name: "Choose printer model" }));
+      await userEvent.click(screen.getByRole("button", { name: "Voron 2.4" }));
+      await userEvent.type(screen.getByLabelText("Printer name"), "U1");
+      await userEvent.selectOptions(screen.getByLabelText("Integration"), "snapmaker_u1");
+      await userEvent.type(screen.getByLabelText("Printer URL"), "192.168.1.60");
+      expect(await submittedPayload()).toMatchObject({ model_name: "Voron 2.4" });
+    });
+
+    it("keeps a custom model over the preselection", async () => {
+      await fillU1();
+      await userEvent.click(screen.getByRole("button", { name: "Choose printer model" }));
+      await userEvent.click(screen.getByRole("button", { name: "Use custom model" }));
+      await userEvent.type(screen.getByRole("textbox", { name: "Model" }), "Homebrew CoreXY");
+      await userEvent.click(screen.getByRole("button", { name: "Use this model" }));
+      expect(await submittedPayload()).toMatchObject({ model_name: "Homebrew CoreXY" });
+    });
+
+    it("keeps the preselection when the picker is dismissed without a choice", async () => {
+      await fillU1();
+      await userEvent.click(screen.getByRole("button", { name: "Choose printer model" }));
+      await userEvent.click(screen.getByRole("button", { name: "Back to printer" }));
+      expect(await submittedPayload()).toMatchObject({ model_name: "Snapmaker U1" });
+    });
+
+    it("keeps an explicitly picked U1 after the integration changes", async () => {
+      await fillU1();
+      await userEvent.click(screen.getByRole("button", { name: "Choose printer model" }));
+      await userEvent.click(screen.getByRole("button", { name: "Snapmaker U1" }));
+      await userEvent.selectOptions(screen.getByLabelText("Integration"), "moonraker");
+      await userEvent.type(screen.getByLabelText("Moonraker URL"), "192.168.1.61");
+      expect(await submittedPayload()).toMatchObject({ model_name: "Snapmaker U1" });
+    });
+
+    it("does not preselect a model that is missing from the model list", async () => {
+      const index = PRINTER_MODEL_OPTIONS.indexOf("Snapmaker U1");
+      const removed = index >= 0 ? PRINTER_MODEL_OPTIONS.splice(index, 1) : [];
+      try {
+        await fillU1();
+        expect(await submittedPayload()).not.toHaveProperty("model_name");
+      } finally {
+        if (index >= 0) PRINTER_MODEL_OPTIONS.splice(index, 0, ...removed);
+      }
+    });
+  });
+
   it("explains that Centauri Carbon commands need the Mainboard ID while idle", async () => {
     await openForm();
     await userEvent.selectOptions(screen.getByLabelText("Integration"), "elegoo_centauri_carbon");
@@ -588,6 +682,31 @@ describe("PrinterCard", () => {
       "src",
       "/images/printers/generic-fdm.png",
     );
+  });
+
+  it("shows the U1 cover for a U1 printer that has no model name", () => {
+    window.localStorage.setItem("printstash.printer-card.show-image", "true");
+    renderPrintersPage({
+      printers: [
+        makePrinter({
+          provider_variant: "snapmaker_u1",
+          model_name: null,
+          detected_model: "Snapmaker U1",
+        }),
+      ],
+    });
+    expect(screen.getByAltText("Snapmaker U1 printer")).toHaveAttribute(
+      "src",
+      expect.stringContaining("/Snapmaker/Snapmaker%20U1_cover.png"),
+    );
+  });
+
+  it("lists the Snapmaker U1 under its own brand in the model picker", async () => {
+    renderPrintersPage({ printers: [makePrinter()] });
+
+    await chooseCardAction("Voron 2.4", "Set model");
+    const group = screen.getByRole("region", { name: "Snapmaker" });
+    expect(within(group).getByRole("button", { name: "Snapmaker U1" })).toBeVisible();
   });
 
   it("lets the user pick a model from the list when nothing was detected", async () => {

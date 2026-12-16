@@ -83,6 +83,7 @@ const ORCA_COVER_PATHS = {
   "Qidi Q1 Pro": "resources/profiles/Qidi/Qidi Q1 Pro_cover.png",
   "Qidi X-Plus 3": "resources/profiles/Qidi/Qidi X-Plus 3_cover.png",
   "Qidi X-Max 3": "resources/profiles/Qidi/Qidi X-Max 3_cover.png",
+  "Snapmaker U1": "resources/profiles/Snapmaker/Snapmaker U1_cover.png",
 } satisfies Record<string, string>;
 
 /** A printer model name OrcaSlicer ships a cover image for. */

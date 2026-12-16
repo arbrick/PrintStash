@@ -1,6 +1,7 @@
 import type { PrinterCreate, PrinterRead } from "@/types";
 import { SHARED_PRINTER_CONTRACT } from "@/generated/printer-contracts";
 import { knownUiText } from "./locale";
+import { printerArtwork } from "./orca-printer-images";
 
 export type PrinterSetupKind = (typeof SHARED_PRINTER_CONTRACT.setupOptions)[number]["value"];
 
@@ -109,7 +110,26 @@ export const PRINTER_MODEL_OPTIONS: string[] = [
   "Qidi Q1 Pro",
   "Qidi X-Plus 3",
   "Qidi X-Max 3",
+  "Snapmaker U1",
 ];
+
+const SETUP_KIND_DEFAULT_MODELS = {
+  snapmaker_u1: "Snapmaker U1",
+} satisfies Partial<Record<PrinterSetupKind, string>>;
+
+function hasDefaultModel(kind: PrinterSetupKind): kind is keyof typeof SETUP_KIND_DEFAULT_MODELS {
+  return Object.hasOwn(SETUP_KIND_DEFAULT_MODELS, kind);
+}
+
+export function defaultModelForSetupKind(
+  kind: PrinterSetupKind,
+  artworkFor: typeof printerArtwork = printerArtwork,
+): string | null {
+  if (!hasDefaultModel(kind)) return null;
+  const model = SETUP_KIND_DEFAULT_MODELS[kind];
+  if (!PRINTER_MODEL_OPTIONS.includes(model)) return null;
+  return artworkFor(model).source === "orca" ? model : null;
+}
 
 export function providerLabel(printer: Pick<PrinterRead, "provider" | "provider_variant">): string {
   if (printer.provider === "prusalink") return "PrusaLink";

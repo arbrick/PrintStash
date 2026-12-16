@@ -25,6 +25,7 @@ import { useAuth } from "@/lib/auth-context";
 import {
   PRINTER_MODEL_OPTIONS,
   PRINTER_SETUP_OPTIONS,
+  defaultModelForSetupKind,
   providerLabel,
   setupProviderFields,
   type PrinterSetupKind,
@@ -1035,6 +1036,7 @@ const MODEL_BRANDS = [
   "Anycubic",
   "Flashforge",
   "Qidi",
+  "Snapmaker",
 ];
 
 /** Group model names under their manufacturer, in the list's own order. */
@@ -1216,8 +1218,9 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
   const [modelChoiceOpen, setModelChoiceOpen] = useState(false);
   const [modelChoice, setModelChoice] = useState("");
   const [customModel, setCustomModel] = useState("");
-  const [modelName, setModelName] = useState("");
+  const [chosenModel, setModelName] = useState<string | null>(null);
   const [setupKind, setSetupKind] = useState<PrinterSetupKind>("moonraker");
+  const modelName = chosenModel ?? defaultModelForSetupKind(setupKind) ?? "";
   const [url, setUrl] = useState("");
   const addressInput = useRef<HTMLInputElement>(null);
   const addressProblem =
@@ -1242,9 +1245,7 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
   const [err, setErr] = useState<string | null>(null);
   const validation = useFormValidation();
   const moonrakerSetup =
-    setupKind === "moonraker" ||
-    setupKind === "elegoo_neptune4" ||
-    setupKind === "snapmaker_u1";
+    setupKind === "moonraker" || setupKind === "elegoo_neptune4" || setupKind === "snapmaker_u1";
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -1396,7 +1397,7 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
                         ? "http://192.168.1.50:7125"
                         : setupKind === "snapmaker_u1"
                           ? "http://192.168.1.50"
-                        : "192.168.1.50"
+                          : "192.168.1.50"
                   }
                   required
                 />
@@ -1584,7 +1585,7 @@ function AddPrinterModal({ onClose, onCreated }: { onClose: () => void; onCreate
       </Modal>
       {modelChoiceOpen && (
         <PrinterModelPicker
-          selected={modelChoice}
+          selected={modelChoice || modelName}
           customValue={customModel}
           saving={false}
           blocked={false}
