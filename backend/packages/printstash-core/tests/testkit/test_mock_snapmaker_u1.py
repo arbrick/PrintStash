@@ -340,7 +340,7 @@ class TestPrint:
 
         assert response.json()["error"]["message"] == "Printer is busy"
 
-    def test_another_client_wins_the_race_and_the_start_is_refused(
+    def test_refuses_the_start_when_another_client_wins_the_race(
         self, u1: U1
     ) -> None:
         u1.fault(busy_at_start=True)

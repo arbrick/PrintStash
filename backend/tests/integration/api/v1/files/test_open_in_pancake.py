@@ -122,7 +122,7 @@ class TestOpenInPancake:
             "expires": "2026-12-07T10:00:00Z",
         }
 
-    def test_sends_the_bytes_and_a_schema_valid_meta(
+    def test_sends_a_valid_handoff(
         self, client, auth_headers, stored, server
     ) -> None:
         _, model, build = stored
@@ -143,7 +143,7 @@ class TestOpenInPancake:
             "actor": {"user_hint": "test-writer"},
         }
 
-    def test_adds_the_back_link_and_configured_printer(
+    def test_carries_the_configured_deployment_details(
         self, client, auth_headers, stored, server, monkeypatch
     ) -> None:
         _, model, build = stored

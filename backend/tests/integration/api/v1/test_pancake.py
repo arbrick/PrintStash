@@ -78,7 +78,7 @@ class TestPancakeConfig:
 
         assert response.status_code == 403
 
-    def test_stores_the_token_encrypted_and_never_returns_it(
+    def test_keeps_the_token_secret(
         self, client, auth_headers, db_session: Session, server
     ) -> None:
         response = _put(client, auth_headers, url=SERVER, token="s3cret")
@@ -108,7 +108,7 @@ class TestPancakeConfig:
         assert response.json()["printer"] == "Env printer"
         assert "pancake_printer" not in _overlay
 
-    def test_the_print_profile_round_trips_and_clears(
+    def test_manages_the_print_profile_override(
         self, client, auth_headers, monkeypatch
     ) -> None:
         monkeypatch.setattr(settings.frozen, "pancake_process", "Env profile")
@@ -127,7 +127,7 @@ class TestPancakeConfig:
             "process"
         ] == "Env profile"
 
-    def test_omitted_and_masked_fields_are_unchanged(
+    def test_keeps_fields_the_request_does_not_set(
         self, client, auth_headers, db_session: Session, server
     ) -> None:
         _put(client, auth_headers, url=SERVER, token="t", import_mode="objects")

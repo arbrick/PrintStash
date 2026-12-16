@@ -24,6 +24,11 @@ POST_V2_IGNORED_FIELDS = {
 }
 
 
+# Columns added after the frozen v6 contract. A job's toolhead mapping is chosen
+# once, when the job is queued or sent, and no library listing reads it.
+POST_V6_IGNORED_FIELDS = {"print_jobs": {"tool_map"}}
+
+
 class TestBrowseColumns:
     @pytest.mark.parametrize("table", sorted(library_browse_v2.WATCHED_FIELDS))
     def test_every_column_is_watched_or_deliberately_ignored(self, table: str) -> None:
@@ -66,7 +71,9 @@ class TestPrintingAndIdentityColumns:
     def test_every_column_is_watched_or_telemetry(self, table: str) -> None:
         from app.db import library_browse_v6
 
-        columns = {column.name for column in SQLModel.metadata.tables[table].columns}
+        columns = {
+            column.name for column in SQLModel.metadata.tables[table].columns
+        } - POST_V6_IGNORED_FIELDS.get(table, set())
         watched = set(library_browse_v6.WATCHED_FIELDS[table])
         telemetry = set(library_browse_v6.TELEMETRY_FIELDS[table])
 

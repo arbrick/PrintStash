@@ -482,7 +482,7 @@ class TestSendMaterialCheckWithToolMap:
 
 
 class TestClaimWithToolMap:
-    def test_a_job_mapped_onto_matching_slots_is_claimed_and_started(
+    def test_starts_a_job_mapped_onto_matching_slots(
         self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
     ) -> None:
         printer = _hardware_printer(db_session, u1, build_user(db_session))
