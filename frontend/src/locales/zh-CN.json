@@ -7125,5 +7125,17 @@
   "Changes": "更改",
   "Kept": "保留",
   "Rewritten with the changed settings above.": "已使用上方调整后的设置重写。",
-  "{value1} settings are copied as saved. PrintStash cannot confirm that {value2} reads each one the same way.": "{value1} 项设置按保存时的内容复制。PrintStash 无法确认 {value2} 以相同方式读取每一项。"
+  "{value1} settings are copied as saved. PrintStash cannot confirm that {value2} reads each one the same way.": "{value1} 项设置按保存时的内容复制。PrintStash 无法确认 {value2} 以相同方式读取每一项。",
+  "Couldn’t load the toolhead mapping.": "无法加载工具头映射。",
+  "Loading toolhead mapping…": "正在加载工具头映射…",
+  "This file uses more than 4 filaments.": "此文件使用的耗材超过 4 种。",
+  "A filament is mapped to an empty toolhead.": "有耗材被映射到了空的工具头。",
+  "Toolheads on {value1}": "{value1} 的工具头",
+  "This file lists no filaments, so the printer's current mapping applies.": "此文件未列出任何耗材，因此将沿用打印机当前的映射。",
+  "Queue one copy at a time to map toolheads.": "要映射工具头，请一次只将一份加入队列。",
+  "A mapped toolhead is empty or holds a different material. Check the loaded filament and the mapping.": "已映射的工具头为空，或装有其他材料。请检查已装入的耗材和映射。",
+  "The toolhead mapping does not fit this file. Review it and try again.": "工具头映射与此文件不匹配。请检查后重试。",
+  "This printer does not support toolhead mapping.": "此打印机不支持工具头映射。",
+  "The printer rejected the toolhead mapping. The print was not started.": "打印机拒绝了工具头映射。打印未开始。",
+  "The printer did not apply the toolhead mapping. The print was not started.": "打印机未应用工具头映射。打印未开始。"
 }

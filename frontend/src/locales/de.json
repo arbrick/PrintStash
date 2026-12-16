@@ -7192,5 +7192,17 @@
   "Changes": "Änderungen",
   "Kept": "Beibehalten",
   "Rewritten with the changed settings above.": "Mit den oben angepassten Einstellungen neu geschrieben.",
-  "{value1} settings are copied as saved. PrintStash cannot confirm that {value2} reads each one the same way.": "{value1} Einstellungen werden wie gespeichert übernommen. PrintStash kann nicht bestätigen, dass {value2} jede davon gleich interpretiert."
+  "{value1} settings are copied as saved. PrintStash cannot confirm that {value2} reads each one the same way.": "{value1} Einstellungen werden wie gespeichert übernommen. PrintStash kann nicht bestätigen, dass {value2} jede davon gleich interpretiert.",
+  "Couldn’t load the toolhead mapping.": "Die Druckkopf-Zuordnung konnte nicht geladen werden.",
+  "Loading toolhead mapping…": "Druckkopf-Zuordnung wird geladen …",
+  "This file uses more than 4 filaments.": "Diese Datei verwendet mehr als 4 Filamente.",
+  "A filament is mapped to an empty toolhead.": "Ein Filament ist einem leeren Druckkopf zugeordnet.",
+  "Toolheads on {value1}": "Druckköpfe an {value1}",
+  "This file lists no filaments, so the printer's current mapping applies.": "Diese Datei enthält keine Filamentangaben, daher gilt die aktuelle Zuordnung des Druckers.",
+  "Queue one copy at a time to map toolheads.": "Um Druckköpfe zuzuordnen, reihe jeweils nur eine Kopie in die Warteschlange ein.",
+  "A mapped toolhead is empty or holds a different material. Check the loaded filament and the mapping.": "Ein zugeordneter Druckkopf ist leer oder enthält ein anderes Material. Prüfe das eingelegte Filament und die Zuordnung.",
+  "The toolhead mapping does not fit this file. Review it and try again.": "Die Druckkopf-Zuordnung passt nicht zu dieser Datei. Überprüfe sie und versuche es erneut.",
+  "This printer does not support toolhead mapping.": "Dieser Drucker unterstützt keine Druckkopf-Zuordnung.",
+  "The printer rejected the toolhead mapping. The print was not started.": "Der Drucker hat die Druckkopf-Zuordnung abgelehnt. Der Druck wurde nicht gestartet.",
+  "The printer did not apply the toolhead mapping. The print was not started.": "Der Drucker hat die Druckkopf-Zuordnung nicht übernommen. Der Druck wurde nicht gestartet."
 }
