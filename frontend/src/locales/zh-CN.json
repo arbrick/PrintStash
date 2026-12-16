@@ -3313,6 +3313,7 @@
   "Your role does not allow this printer action.": "你的角色无权执行此打印机操作。",
   "Unsupported file type.": "不支持的文件类型。",
   "File exceeds the upload size limit.": "文件超出上传大小限制。",
+  "The referenced source file cannot be used. Check that it exists and you can edit its model.": "无法使用所引用的源文件。请确认该文件存在，且可以编辑其所属模型。",
   "Request exceeds the size limit.": "请求超出大小限制。",
   "No importable 3D files were found.": "未找到可导入的 3D 文件。",
   "Select at least one file to import.": "请至少选择一个要导入的文件。",
