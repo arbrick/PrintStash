@@ -7144,6 +7144,7 @@
   "Not configured. Set an address and an access token.": "未設定です。アドレスとアクセストークンを設定してください。",
   "Access token": "アクセストークン",
   "Printer preset": "プリンタープリセット",
+  "Print profile": "プリントプロファイル",
   "Import mode": "インポートモード",
   "Ask every time": "毎回確認する",
   "Objects only": "オブジェクトのみ",

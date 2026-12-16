@@ -7144,6 +7144,7 @@
   "Not configured. Set an address and an access token.": "尚未配置。请设置地址和访问令牌。",
   "Access token": "访问令牌",
   "Printer preset": "打印机预设",
+  "Print profile": "打印配置",
   "Import mode": "导入模式",
   "Ask every time": "每次询问",
   "Objects only": "仅对象",
