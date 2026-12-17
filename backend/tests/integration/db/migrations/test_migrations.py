@@ -37,6 +37,7 @@ from pathlib import Path
 
 import pytest
 from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from alembic.util.exc import CommandError
 from sqlalchemy import create_engine, inspect, text
@@ -597,7 +598,8 @@ def _head_revision() -> str:
 def _current(url: str) -> str | None:
     engine = create_engine(url)
     try:
-        return migrate_mod._current_revision(engine)
+        with engine.connect() as connection:
+            return MigrationContext.configure(connection).get_current_revision()
     finally:
         engine.dispose()
 
@@ -1062,7 +1064,7 @@ class TestInitDb:
             before = set(inspect(engine).get_table_names())
             init_db(engine)  # must NOT call create_all
             assert set(inspect(engine).get_table_names()) == before
-            assert migrate_mod._current_revision(engine) == _head_revision()
+            assert _current(url) == _head_revision()
         finally:
             engine.dispose()
 
@@ -1078,7 +1080,8 @@ class TestUpgrade:
     ) -> None:
         db_path = tmp_path / "parent.sqlite"
         config = _upgrade_to(db_path, parent_revision)
-        engine = create_engine(f"sqlite:///{db_path}")
+        url = f"sqlite:///{db_path}"
+        engine = create_engine(url)
         try:
             with engine.begin() as connection:
                 seed_schema_row(connection, "system_config", id=1, currency="EUR")
@@ -1109,7 +1112,7 @@ class TestUpgrade:
                     ).scalar_one()
                     == "Existing Model"
                 )
-            assert migrate_mod._current_revision(engine) == _head_revision()
+            assert _current(url) == _head_revision()
         finally:
             engine.dispose()
 
@@ -1344,15 +1347,11 @@ _POSTGRES_URL = "postgresql+psycopg://user:pass@localhost/db"
 class TestWholeChain:
     """The chain runs forwards and backwards, end to end.
 
-    Seven migrations have a test that downgrades them one step; the other sixty do not,
-    so a `downgrade()` that was never run could sit in the chain indefinitely. It would
-    surface at the worst time — an operator rolling back a bad release, which is the one
-    moment a downgrade is load-bearing.
-
-    Cheap enough to be unconditional: the round trip is under two seconds on SQLite.
+    A leftover index or constraint can surface only when the operator
+    upgrades again after rolling back to base.
     """
 
-    def test_the_chain_downgrades_all_the_way_to_base(self, tmp_path: Path) -> None:
+    def test_the_chain_round_trips_through_an_empty_base(self, tmp_path: Path) -> None:
         url = _url(tmp_path, "round-trip.sqlite")
         cfg = migrate_mod._alembic_config(url)  # noqa: SLF001
         command.upgrade(cfg, "head")
@@ -1365,16 +1364,6 @@ class TestWholeChain:
             "downgrading to base left tables behind, so at least one `downgrade()` "
             f"does not undo its `upgrade()`: {sorted(remaining)}"
         )
-
-    def test_the_chain_upgrades_again_after_a_full_downgrade(
-        self, tmp_path: Path
-    ) -> None:
-        # Forwards, backwards, forwards. A `downgrade()` that leaves a stray index or
-        # constraint behind passes the test above and fails here, on the re-upgrade.
-        url = _url(tmp_path, "re-upgrade.sqlite")
-        cfg = migrate_mod._alembic_config(url)  # noqa: SLF001
-        command.upgrade(cfg, "head")
-        command.downgrade(cfg, "base")
 
         command.upgrade(cfg, "head")
 

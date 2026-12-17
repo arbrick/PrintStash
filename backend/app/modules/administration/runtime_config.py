@@ -17,10 +17,16 @@ from printstash_core.mesh.preview_profile import ThumbnailSupersample
 from sqlalchemy import func
 from sqlmodel import Session, col, select
 
-from app.core.config import DEFAULT_JWT_SECRET, _overlay, ensure_dirs, settings
+from app.core.config import (
+    DEFAULT_JWT_SECRET,
+    _overlay,
+    _overlay_lock,
+    ensure_dirs,
+    settings,
+)
 from app.core.logging import get_logger
 from app.core.time import utcnow
-from app.db.models import File, LibraryRevision, SystemConfig, User
+from app.db.models import File, LibraryRevision, SystemConfig
 from app.modules.administration import pancake_config
 from app.modules.storage.storage_providers import (
     SFTPProviderConfig,
@@ -35,7 +41,7 @@ from app.runtime.maintenance import guarded_storage_configuration
 from app.schemas.editing import EditingBase
 from app.schemas.production_costing import PricingRates
 
-from .config_repository import get_or_create
+from .config_repository import get_or_create, is_configured
 
 logger = get_logger(__name__)
 
@@ -183,22 +189,6 @@ def enroll_legacy_local_roots(session: Session) -> dict[str, bool]:
     return {"data": data_enrolled, "thumb": thumb_enrolled}
 
 
-def is_configured(session: Session) -> bool:
-    """True once the setup wizard has run *and* at least one user exists.
-
-    Both checks matter: if the DB is wiped but a stale ``system_config`` row
-    survives somehow, we still surface the wizard.
-    """
-    # This is a read-only predicate. In particular, first-run setup calls it
-    # before validating/provisioning a remote root; creating the singleton here
-    # would leave durable config behind when provisioning fails.
-    config = session.get(SystemConfig, 1)
-    if config is None or config.configured_at is None:
-        return False
-    has_user = session.exec(select(User.id).limit(1)).first() is not None
-    return has_user
-
-
 def _merge_config_overlay(config: SystemConfig) -> None:
     def _set(key: str, value) -> None:
         if value is not None and value != "":
@@ -276,17 +266,22 @@ def apply_overlay(session: Session) -> None:
         for key in ("secrets_key", "secrets_key_file")
         if key in _overlay
     }
-    _overlay.clear()
-    _merge_config_overlay(config)
-    from app.modules.administration.artifact_cache_config import apply_cache_overlay
-    from app.modules.administration.mesh_workers_config import (
-        apply_mesh_workers_overlay,
-    )
-
-    apply_cache_overlay(config)
-    apply_mesh_workers_overlay(config)
-    apply_environment_storage_provider(session)
-    _overlay.update(secret_overrides)
+    with _overlay_lock:
+        previous = _overlay.copy()
+        try:
+            _overlay.clear()
+            _overlay.update(secret_overrides)
+            if config.jwt_secret and settings.frozen.jwt_secret.strip() in (
+                "",
+                DEFAULT_JWT_SECRET,
+            ):
+                _overlay["jwt_secret"] = config.jwt_secret
+            _apply_runtime_fields(config)
+            apply_environment_storage_provider(session)
+        except BaseException:
+            _overlay.clear()
+            _overlay.update(previous)
+            raise
 
 
 def apply_environment_storage_provider(session: Session) -> None:
@@ -431,6 +426,11 @@ def _typed_environment_provider_config() -> dict[str, object]:
 
 def activate_config(config: SystemConfig) -> None:
     """Merge a newly committed config into live runtime state."""
+    _apply_runtime_fields(config)
+    ensure_dirs()
+
+
+def _apply_runtime_fields(config: SystemConfig) -> None:
     _merge_config_overlay(config)
     from app.modules.administration.artifact_cache_config import apply_cache_overlay
     from app.modules.administration.mesh_workers_config import (
@@ -439,7 +439,6 @@ def activate_config(config: SystemConfig) -> None:
 
     apply_cache_overlay(config)
     apply_mesh_workers_overlay(config)
-    ensure_dirs()
 
 
 def publish_config_edit(config: SystemConfig, fields: frozenset[str]) -> None:
@@ -763,7 +762,7 @@ def sanitized_storage_provider(
     return config.storage_provider, sanitized_provider_config(nonsecret, secrets_map)
 
 
-def ensure_jwt_secret(session: Session) -> None:
+def ensure_jwt_secret(session: Session, *, allow_create: bool = True) -> None:
     """Guarantee this install does not sign tokens with the published default.
 
     Env wins and is never copied into the DB. Otherwise the persisted secret is
@@ -777,7 +776,9 @@ def ensure_jwt_secret(session: Session) -> None:
     if configured_secret and configured_secret != DEFAULT_JWT_SECRET:
         return
 
-    config = get_or_create(session)
+    config = get_or_create(session) if allow_create else session.get(SystemConfig, 1)
+    if config is None or (not allow_create and not config.jwt_secret):
+        raise RuntimeError("The stateless API requires the vault signing secret")
     if config.jwt_secret:
         _overlay["jwt_secret"] = config.jwt_secret
         return
@@ -1052,10 +1053,7 @@ def set_spoolman_enabled(
 
 
 def spoolman_write_enabled(session: Session) -> bool:
-    """Whether measured consumption is written back to Spoolman. Off by default;
-    the write path additionally skips the decrement at runtime when Moonraker's
-    native hook is already counting the active spool (unless write-force is set —
-    see ``spoolman_write_force``)."""
+    """Whether PrintStash may claim usage with confirmed ownership."""
     config = session.get(SystemConfig, 1)
     return False if config is None else bool(config.spoolman_write_enabled)
 
@@ -1076,9 +1074,7 @@ def set_spoolman_write_enabled(
 
 
 def spoolman_write_force(session: Session) -> bool:
-    """Whether to write consumption back even when Spoolman reports an active
-    spool (Moonraker's native hook). Off by default so the double-count guard
-    holds for users who never open the Spoolman settings card."""
+    """Read the legacy setting retained for historical compatibility."""
     config = session.get(SystemConfig, 1)
     return False if config is None else bool(config.spoolman_write_force)
 
@@ -1122,7 +1118,11 @@ def set_spoolman_config(
     if base_url is not _UNSET:
         config.spoolman_base_url = (base_url or "").strip().rstrip("/") or None
     if api_key is not _UNSET:
-        config.spoolman_api_key = api_key or None
+        key = api_key or None
+        # The encrypted column intentionally uses randomized ciphertext. Keep
+        # its current stored value when the actual credential has not changed.
+        if key != config.spoolman_api_key:
+            config.spoolman_api_key = key
     config.updated_at = utcnow()
     session.add(config)
     if commit:

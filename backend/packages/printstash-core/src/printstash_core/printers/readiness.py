@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-IDLE_PRINT_STATES = frozenset({"standby", "ready", "idle", "complete", "cancelled"})
+IDLE_PRINT_STATES = frozenset({"standby", "ready", "idle", "complete", "cancelled", "error"})
 
 
 def status_object(status: Mapping[str, Any], name: str) -> Mapping[str, Any]:

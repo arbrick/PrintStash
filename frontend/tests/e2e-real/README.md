@@ -35,13 +35,33 @@ caption conflict handling remains covered by the caption API and component suite
 `account.spec.ts` verifies password confirmation, password visibility, optional email,
 account deletion across reloads, and the API key receipt.
 
-`print-spools.spec.ts` prints a revision on the Moonraker emulator with a Spoolman spool active, imports the run, checks the reported spool in Model Activity, and queues a repeat whose confirmed spool plan is stored on a new attempt.
+`materials.spec.ts` opens Materials from Spoolman settings, checks the
+conditional inventory read, searches a real proxy response, and verifies
+that a member cannot open the page or trigger an inventory request.
+
+`print-spools.spec.ts` finds a spool by number in Prepare print and checks
+the saved queue selection against its inventory. It also prints a revision
+on the Moonraker emulator with a Spoolman spool active, imports the run,
+checks the unverified number in printer details and Model Activity, and
+confirms that Queue again keeps the picker empty until the operator
+selects a spool. The test reads the saved plan back from the new attempt.
+
+`spool-reservations.spec.ts` imports a sliced project with two 60 g plates
+and uses a loopback inventory with 100 g on the selected spool. It verifies
+the shortage, replacement, persisted hold and explicit release with the
+emulated printer in drain mode. The inventory records any unexpected write.
+
+`spoolman-consumption.spec.ts` starts a dedicated loopback emulator on an
+OS-assigned port. It applies the deduction once and drops the success
+acknowledgement. The test checks the balance before and after the operator
+reconciles the record, reloads Settings, and verifies that a printer grant
+alone cannot expose vault administration controls.
 
 `settings.spec.ts` verifies that shortening printer telemetry retention requires confirmation and that the confirmed policy survives reload.
 
 `batch.spec.ts` reveals a Model checkbox on hover before starting selection and applying real tags, deletes and moves, including undo and viewer permission checks.
 
-`multipart-models.spec.ts` selects and deletes sets in desktop and mobile galleries, checks the detail and build planning screens, and verifies that member Models and G-code revisions remain available.
+`multipart-models.spec.ts` selects and deletes sets in desktop and mobile galleries, checks the detail and build planning screens, and verifies that member Models and G-code revisions remain available. It also checks that the Library finds a set by a tag saved through its card and that the tag picker counts Multipart Models.
 
 `library-filters.spec.ts` filters a real uploaded Model through file-type, printed-status and calendar dropdowns, restores the range after reload, and clears a print-history date to recover the result.
 
@@ -266,6 +286,19 @@ API backed by isolated SQLite, and Vite. Chromium invokes the production
 bytes, actual provider CORS, omitted app credentials, and zero API body bytes.
 Only the test certificate's trust check is relaxed; browser CORS remains enabled.
 
+MCP OAuth sign-in has a production replica:
+`pnpm exec playwright test --config playwright.mcp-oauth.config.ts` (also included
+in `pnpm test:e2e:real`, and in Deep CI's environment suite). It needs Docker. It
+starts the real API with `VAULT_MCP_PUBLIC_URL` set, builds the frontend, and
+serves it through the shipped `nginx.conf` and `security-headers.conf` behind a
+TLS proxy with a test-owned certificate. Chromium installs the service worker,
+then a loopback client discovers the endpoints from the `/mcp` challenge,
+registers, signs in, approves or denies consent with one click, exchanges the
+code and lists MCP tools. The suite also checks the consent page's single
+Content-Security-Policy, the cached shell after consent, and an expired request
+shown as the server sent it. Only the certificate's trust check is relaxed,
+including the launch flag Chromium needs to register a service worker on it.
+
 - `artifact-cache.spec.ts`: persist cache limits in Settings, explicitly clear idle cache files, then reset to environment defaults.
 
 - `migration/vault-migration.spec.ts` (isolated `playwright.migration.config.ts`): real backup, preflight, online delta ingestion, API restart, recovery/resume, explicit cutover, byte-exact Artifact downloads, Full audit and JSON report. Source cleanup remains disabled during grace. Included in `pnpm test:e2e:real`.
@@ -281,6 +314,9 @@ AI Search settings: the Settings browser flow waits for loaded AI data, visits g
 `provenance.spec.ts` imports an actual browser capture, edits its Source metadata,
 creates a competing conditional edit, and verifies that the retained draft is
 persisted only after reviewing the current source version and explicitly retrying.
+
+`workshop-home.spec.ts` exercises the per-account startup choice, direct Library
+links, keyboard navigation to an emulated printer and visibility across sign-ins.
 
 `library-navigation.spec.ts` returns from real Model detail to a paginated Library,
 checking entry identity and scroll geometry in desktop grid and mobile list layouts,
@@ -309,6 +345,7 @@ sends no further setup probe.
   draft and explicitly save revised changes without replacing untouched settings.
 
 - `production-costing.spec.ts`: normalizes filament spool pricing, configures printer expenses, uses Moonraker print measurements, and verifies saved per-piece estimates and reusable pricing rates.
+- `project-profile.spec.ts` checks saved project settings and, with the native converter available, reviews and acknowledges a converted 3MF before download or handoff.
 - `profiles.spec.ts` covers selecting a printer model and nozzle, saving the
   operating cost defaults, and reloading custom overrides. Two editors per
   preset kind also recover a conflict while preserving the other editor's notes.
@@ -347,3 +384,5 @@ Diagnostics and browser history at the desktop viewport.
 `analytics/telemetry.spec.ts` registers an emulated printer, waits for committed
 DuckDB samples, and opens a shareable telemetry range in the real printer view.
 Run it with `pnpm exec playwright test --config=playwright.analytics.config.ts`.
+
+- `printer-cameras.spec.ts` covers camera setup, fresh frame verification, primary selection, fleet and detail playback, outages, and independent grants with a private Linux Docker camera fixture. Set `VAULT_CAMERA_GATEWAY_URL` to a reachable go2rtc instance to also exercise live MJPEG.

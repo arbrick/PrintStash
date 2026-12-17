@@ -38,6 +38,7 @@ function session(overrides: Partial<AuthState["user"]> = {}): AuthState {
     user: { id: 1, username: "admin", email: null, is_superuser: true, ...overrides },
     loading: false,
     login: async () => {},
+    establishVerifiedSession: () => {},
     logout: async () => {},
     refresh: async () => {},
   };
@@ -259,14 +260,16 @@ describe("BottomNavBar", () => {
       expect(
         within(sheet)
           .getAllByRole("menuitem")
-          .map((link) => link.textContent),
+          .map((item) => item.getAttribute("aria-label") ?? item.textContent),
       ).toEqual([
+        "Home",
         "Favorites",
         "Profiles",
         "Similar models",
         "Trash",
         "Statistics",
         "Settings",
+        "Language: English",
         "Connect MCP",
         "Docsprintstash.org",
         "Keyboard shortcuts",

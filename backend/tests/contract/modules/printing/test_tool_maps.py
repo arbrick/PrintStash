@@ -252,7 +252,7 @@ class TestQueuedDispatch:
         assert _reload(db_session, job).state == PrintJobState.STARTED
         assert u1.writes() == []
 
-    def test_an_unmapped_job_refused_by_a_busy_printer_is_outcome_unknown(
+    def test_an_unmapped_job_refused_by_a_busy_printer_is_a_definite_rejection(
         self,
         db_session: Session,
         u1: MockU1,
@@ -271,7 +271,7 @@ class TestQueuedDispatch:
         stored = _reload(db_session, job)
         assert (stored.state, stored.error) == (
             PrintJobState.FAILED,
-            "dispatch_outcome_unknown",
+            "provider_command_rejected",
         )
         assert u1.writes() == []
 

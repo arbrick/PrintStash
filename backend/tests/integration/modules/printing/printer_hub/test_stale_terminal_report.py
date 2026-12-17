@@ -120,16 +120,17 @@ class TestSyncActiveJob:
 
         assert _rows(db_session)[0].state == PrintJobState.QUEUED
 
-    def test_still_advances_a_queued_job_the_printer_is_printing(
+    def test_records_a_print_of_a_queued_file_as_external(
         self, hub, db_session, job_for
     ):
         job = job_for(PrintJobState.QUEUED)
 
         _report(hub, job, "printing")
 
-        (row,) = _rows(db_session)
-        assert row.state == PrintJobState.PRINTING
-        assert row.started_at is not None
+        assert [(row.source, row.state) for row in _rows(db_session)] == [
+            ("vault", PrintJobState.QUEUED),
+            ("external", PrintJobState.PRINTING),
+        ]
 
     @pytest.mark.parametrize(("report", "finished_state"), TERMINAL_REPORTS)
     def test_captures_an_unrecorded_external_print_once(
@@ -153,7 +154,9 @@ class TestSyncActiveJob:
             provider=PrinterProvider.OCTOPRINT,
             octoprint_url="http://10.0.0.2",
         )
-        job = build_print_job(db_session, artifact, printer=printer)
+        job = build_print_job(
+            db_session, artifact, printer=printer, state=PrintJobState.UPLOADING
+        )
 
         _report(hub, job, "cancelled")
 

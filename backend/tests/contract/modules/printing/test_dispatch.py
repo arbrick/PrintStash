@@ -89,7 +89,7 @@ def _printer(session: Session, u1: MockU1, variant: str = "snapmaker_u1") -> Pri
     return build_printer(session, moonraker_url=u1.base_url, provider_variant=variant)
 
 
-def _artifact(session: Session, *materials: str) -> File:
+def _gcode_needing(session: Session, *materials: str) -> File:
     artifact = a_gcode_artifact(session, dispatchable=True)
     for index, material in enumerate(materials):
         session.add(
@@ -150,7 +150,7 @@ class TestUnmappedStartOnABusyPrinter:
         self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
     ) -> None:
         printer = _printer(db_session, u1)
-        artifact = _artifact(db_session)
+        artifact = _gcode_needing(db_session)
         u1.fault(busy_at_start=True)
         body = {"file_id": artifact.id, "start_print": True}
 
@@ -186,7 +186,7 @@ class TestSendWithToolMap:
         self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
     ) -> None:
         printer = _printer(db_session, u1)
-        artifact = _artifact(db_session, "PLA", "PLA")
+        artifact = _gcode_needing(db_session, "PLA", "PLA")
 
         reply = _send(client, auth_headers, printer, _send_body(artifact))
 
@@ -199,7 +199,7 @@ class TestSendWithToolMap:
         self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
     ) -> None:
         printer = _printer(db_session, u1, "generic")
-        artifact = _artifact(db_session)
+        artifact = _gcode_needing(db_session)
         body = {"file_id": artifact.id, "start_print": False}
 
         reply = _send(client, auth_headers, printer, body)
@@ -231,7 +231,7 @@ class TestSendWithToolMap:
         overrides: dict,
     ) -> None:
         printer = _printer(db_session, u1)
-        artifact = _artifact(db_session, "PLA", "PLA")
+        artifact = _gcode_needing(db_session, "PLA", "PLA")
 
         reply = _send(client, auth_headers, printer, _send_body(artifact, **overrides))
 
@@ -243,7 +243,7 @@ class TestSendWithToolMap:
         self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
     ) -> None:
         printer = _printer(db_session, u1, "generic")
-        artifact = _artifact(db_session, "PLA", "PLA")
+        artifact = _gcode_needing(db_session, "PLA", "PLA")
 
         reply = _send(client, auth_headers, printer, _send_body(artifact))
 
@@ -255,7 +255,7 @@ class TestSendWithToolMap:
         self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
     ) -> None:
         printer = _printer(db_session, u1)
-        artifact = _artifact(db_session, "PLA", "PLA")
+        artifact = _gcode_needing(db_session, "PLA", "PLA")
         u1.patch(filament={"exist": [True, True, False, True]})
 
         reply = _send(client, auth_headers, printer, _send_body(artifact))
@@ -269,7 +269,7 @@ class TestSendWithToolMap:
         self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
     ) -> None:
         printer = _printer(db_session, u1)
-        artifact = _artifact(db_session, "PLA", "PLA")
+        artifact = _gcode_needing(db_session, "PLA", "PLA")
         u1.fault(reject_map=True)
 
         reply = _send(client, auth_headers, printer, _send_body(artifact))
@@ -295,7 +295,7 @@ class TestQueueWithToolMap:
         self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
     ) -> None:
         printer = _printer(db_session, u1)
-        artifact = _artifact(db_session, "PLA", "PETG")
+        artifact = _gcode_needing(db_session, "PLA", "PETG")
 
         reply = _queue(client, auth_headers, _queue_body(artifact, printer))
         _dispatch()
@@ -326,7 +326,7 @@ class TestQueueWithToolMap:
         overrides: dict,
     ) -> None:
         printer = _printer(db_session, u1)
-        artifact = _artifact(db_session, "PLA", "PETG")
+        artifact = _gcode_needing(db_session, "PLA", "PETG")
         body = _queue_body(artifact, printer, **overrides)
 
         reply = _queue(client, auth_headers, body)
@@ -338,7 +338,7 @@ class TestQueueWithToolMap:
         self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
     ) -> None:
         printer = _printer(db_session, u1, "generic")
-        artifact = _artifact(db_session, "PLA", "PETG")
+        artifact = _gcode_needing(db_session, "PLA", "PETG")
 
         reply = _queue(client, auth_headers, _queue_body(artifact, printer))
 
@@ -350,7 +350,7 @@ class TestQueueWithToolMap:
         self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
     ) -> None:
         printer = _printer(db_session, u1)
-        artifact = _artifact(db_session, "PLA", "PLA")
+        artifact = _gcode_needing(db_session, "PLA", "PLA")
         body = _queue_body(artifact, printer, tool_map=_golden("send"))
         assert _queue(client, auth_headers, body).status_code == 201
         u1.patch(filament={"exist": [True, True, False, True]})
@@ -410,8 +410,8 @@ class TestSendMaterialCheckWithToolMap:
     def test_a_map_onto_matching_slots_is_sent(
         self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
     ) -> None:
-        printer = _hardware_printer(db_session, u1, build_user(db_session))
-        artifact = _artifact(db_session, "PETG", "PETG")
+        printer = _hardware_printer(db_session, u1, build_user(db_session, superuser=True))
+        artifact = _gcode_needing(db_session, "PETG", "PETG")
         body = _send_body(artifact, tool_map=[1, 3], compatibility_policy="safe")
 
         reply = _send(client, auth_headers, printer, body)
@@ -428,8 +428,8 @@ class TestSendMaterialCheckWithToolMap:
         u1: MockU1,
         tool_map: list[int],
     ) -> None:
-        printer = _hardware_printer(db_session, u1, build_user(db_session))
-        artifact = _artifact(db_session, "PETG", "PETG")
+        printer = _hardware_printer(db_session, u1, build_user(db_session, superuser=True))
+        artifact = _gcode_needing(db_session, "PETG", "PETG")
         body = _send_body(artifact, tool_map=tool_map, compatibility_policy="safe")
 
         reply = _send(client, auth_headers, printer, body)
@@ -441,8 +441,8 @@ class TestSendMaterialCheckWithToolMap:
     def test_a_mismatch_is_sent_when_allowed(
         self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
     ) -> None:
-        printer = _hardware_printer(db_session, u1, build_user(db_session))
-        artifact = _artifact(db_session, "PETG", "PETG")
+        printer = _hardware_printer(db_session, u1, build_user(db_session, superuser=True))
+        artifact = _gcode_needing(db_session, "PETG", "PETG")
         body = _send_body(
             artifact, tool_map=[0, 1], compatibility_policy="allow_mismatch"
         )
@@ -455,8 +455,8 @@ class TestSendMaterialCheckWithToolMap:
     def test_an_empty_mapped_slot_is_refused_even_when_mismatch_is_allowed(
         self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
     ) -> None:
-        printer = _hardware_printer(db_session, u1, build_user(db_session))
-        artifact = _artifact(db_session, "PETG", "PETG")
+        printer = _hardware_printer(db_session, u1, build_user(db_session, superuser=True))
+        artifact = _gcode_needing(db_session, "PETG", "PETG")
         body = _send_body(
             artifact, tool_map=[1, 2], compatibility_policy="allow_mismatch"
         )
@@ -472,8 +472,8 @@ class TestSendMaterialCheckWithToolMap:
     def test_a_send_without_a_map_keeps_the_tool_for_tool_reading(
         self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
     ) -> None:
-        printer = _hardware_printer(db_session, u1, build_user(db_session))
-        artifact = _artifact(db_session, "PETG", "PETG")
+        printer = _hardware_printer(db_session, u1, build_user(db_session, superuser=True))
+        artifact = _gcode_needing(db_session, "PETG", "PETG")
         body = _send_body(artifact, tool_map=None, compatibility_policy="safe")
 
         reply = _send(client, auth_headers, printer, body)
@@ -485,8 +485,8 @@ class TestClaimWithToolMap:
     def test_starts_a_job_mapped_onto_matching_slots(
         self, client: TestClient, auth_headers: dict, db_session: Session, u1: MockU1
     ) -> None:
-        printer = _hardware_printer(db_session, u1, build_user(db_session))
-        artifact = _artifact(db_session, "PETG", "PETG")
+        printer = _hardware_printer(db_session, u1, build_user(db_session, superuser=True))
+        artifact = _gcode_needing(db_session, "PETG", "PETG")
         body = _queue_body(
             artifact, printer, tool_map=[1, 3], compatibility_policy="safe"
         )
@@ -501,10 +501,10 @@ class TestClaimWithToolMap:
     def test_a_job_mapped_onto_a_wrong_slot_is_blocked_at_the_claim(
         self, db_session: Session, u1: MockU1
     ) -> None:
-        printer = _hardware_printer(db_session, u1, build_user(db_session))
+        printer = _hardware_printer(db_session, u1, build_user(db_session, superuser=True))
         build_print_job(
             db_session,
-            _artifact(db_session, "PETG", "PETG"),
+            _gcode_needing(db_session, "PETG", "PETG"),
             printer=printer,
             state=PrintJobState.QUEUED,
             tool_map=[0, 1],

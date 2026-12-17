@@ -635,7 +635,7 @@ class TestGenericProfile:
             (
                 "GET",
                 "/server/info",
-                b'{"result":{"klippy_connected":true,"klippy_state":"ready"}}',
+                b'{"result":{"klippy_connected":true,"klippy_state":"ready","components":["database","history","spoolman"],"failed_components":[]}}',
             ),
             ("POST", "/printer/print/start?filename=x", b'{"result":"ok"}'),
             ("GET", "/spoolman/api/v1/info", b'{"version":"mock-spoolman-1.0"}'),

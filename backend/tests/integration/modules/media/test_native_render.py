@@ -51,12 +51,12 @@ def backend(request: pytest.FixtureRequest) -> NativeRenderState:
 
 def _reference_cover(path: Path) -> bytes:
     """The cover from the Python reader and the NumPy rasteriser."""
-    from app.modules.media import native_stl
-    from app.modules.media.visual_loading import load_visual_mesh
+    from app.modules.media import native_stl, visual_loading
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(native_stl, "ascii_blocks", lambda stream, limits, failure: None)
-        mesh = load_visual_mesh(path, ".stl")
+        patch.setattr(visual_loading, "read_preview", lambda source, limits: None)
+        mesh = visual_loading.load_visual_mesh(path, path.suffix)
     cover = mesh_render._core.render_mesh_thumbnail(
         mesh,
         path.name,
@@ -153,6 +153,37 @@ def _packet_spec(directory: Path) -> tuple[dict, str]:
 
 
 class TestStagedCpuEntry:
+    @pytest.mark.parametrize("offset", [1, 4], ids=["vertices", "faces"])
+    def test_renders_unaligned_packet_arrays(self, offset, with_native_extension):
+        from app.modules.media import compute_geometry
+
+        prepared = mesh_render.prepare_mesh_render(trimesh.creation.box())
+        assert prepared is not None
+        payload = compute_geometry.encode(prepared, 128, 96, (None,), False)
+        _, _, body = compute_geometry.split(payload)
+        # A variable-length header can leave float32 vertices or only the
+        # int64 faces unaligned even though all arrays are contiguous.
+        packet = memoryview(bytes(offset) + body)[offset:]
+        recovered = compute_geometry.decode_arrays(
+            packet, compute_geometry.layout_for(prepared)
+        )
+        expected = mesh_render._core.render_prepared_thumbnail(
+            prepared,
+            "thumbnail",
+            width=128,
+            height=96,
+            rasterise_triangles=mesh_render._core._rasterise_triangles,
+            output_format="WEBP",
+            supersample=mesh_render.studio_supersample(),
+        )
+
+        actual = mesh_render.render_prepared_thumbnail(
+            recovered, "thumbnail", width=128, height=96, output_format="WEBP"
+        )
+
+        assert expected is not None
+        assert actual == expected
+
     def test_routes_the_recovered_packet(
         self, tmp_path: Path, capfd, backend: NativeRenderState
     ) -> None:
@@ -224,3 +255,30 @@ class TestAsciiSource:
 
         assert result.image == _reference_cover(path)
         assert result.geometry["triangle_count"] == 48 * 24 * 2
+
+
+class TestObjSource:
+    def test_the_engine_reads_obj_previews_through_the_selected_reader(
+        self, tmp_path: Path, backend: NativeRenderState
+    ) -> None:
+        from app.modules.media.thumbnail_engine import ThumbnailEngine
+
+        path = tmp_path / "torus.obj"
+        path.write_text(
+            trimesh.creation.torus(4, 1, 48, 24).export(
+                file_type="obj", include_normals=True
+            )
+        )
+
+        result = ThumbnailEngine().generate(
+            ThumbnailRequest(
+                path, file_type="obj", include_geometry=False, output_format="WEBP"
+            )
+        )
+
+        snapshot = native_render.stats()
+        native = backend is NativeRenderState.NATIVE
+        assert (snapshot["obj_native_reads"], snapshot["obj_reference_reads"]) == (
+            (1, 0) if native else (0, 1)
+        )
+        assert result.image == _reference_cover(path)

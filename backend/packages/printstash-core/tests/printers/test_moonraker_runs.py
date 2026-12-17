@@ -123,6 +123,117 @@ class TestRunFromHistoryJob:
         with pytest.raises(HistoryEntryError):
             run_from_history_job(_job(**overrides))
 
+    def test_ambiguous_energy_requires_selection(
+        self,
+    ) -> None:
+        fields = [
+            {
+                "provider": f"sensor outlet_{i}",
+                "name": "energy",
+                "units": "Wh",
+                "value": 100 + i,
+            }
+            for i in range(2)
+        ]
+        run = run_from_history_job(_job(auxiliary_data=fields))
+        assert run is not None
+        assert run.energy_kwh is None
+        assert len(run.energy_fields) == 2
+
+    @pytest.mark.parametrize(
+        "name,strategy",
+        [
+            ("lifetime_energy", "last"),
+            ("energy", "maximum"),
+            ("total", ""),
+            ("meter", "average"),
+        ],
+    )
+    def test_excludes_non_job_energy(self, name: str, strategy: str) -> None:
+        run = run_from_history_job(
+            _job(
+                auxiliary_data=[
+                    {
+                        "provider": "sensor plug",
+                        "name": name,
+                        "units": "kWh",
+                        "value": 300,
+                        "strategy": strategy,
+                    }
+                ]
+            )
+        )
+        assert run is not None
+        assert run.energy_kwh is None
+
+    @pytest.mark.parametrize(
+        "field",
+        [
+            pytest.param({"name": " ", "units": "kWh", "value": 1}, id="blank-name"),
+            pytest.param({"name": "energy", "units": 1, "value": 1}, id="unit-type"),
+            pytest.param(
+                {"name": "energy", "units": "kWh", "value": -1}, id="negative"
+            ),
+            pytest.param(
+                {"name": "energy", "units": "kWh", "value": True}, id="boolean"
+            ),
+            pytest.param(
+                {"name": "plate", "units": "kWh", "value": 1}, id="unnamed-total"
+            ),
+        ],
+    )
+    def test_skips_a_sensor_field_that_is_not_job_energy(
+        self, field: dict[str, object]
+    ) -> None:
+        run = run_from_history_job(
+            _job(auxiliary_data=[{"provider": "sensor plug", **field}])
+        )
+
+        assert run is not None
+        assert run.energy_fields == ()
+
+    def test_drops_an_unbounded_list_of_energy_fields(self) -> None:
+        fields = [
+            {
+                "provider": f"sensor outlet_{i}",
+                "name": "energy",
+                "units": "Wh",
+                "value": i,
+            }
+            for i in range(33)
+        ]
+
+        run = run_from_history_job(_job(auxiliary_data=fields))
+
+        assert run is not None
+        assert run.energy_fields == ()
+
+    def test_preserves_delta_provenance(
+        self,
+    ) -> None:
+        run = run_from_history_job(
+            _job(
+                auxiliary_data=[
+                    {
+                        "provider": "sensor plug",
+                        "name": "plate",
+                        "value": 325,
+                        "units": "Wh",
+                        "strategy": "delta",
+                    }
+                ]
+            )
+        )
+        assert run is not None
+        assert run.energy_kwh == pytest.approx(0.325)
+        (field,) = run.energy_fields
+        assert (field.provider, field.name, field.unit, field.per_job) == (
+            "sensor plug",
+            "plate",
+            "Wh",
+            True,
+        )
+
 
 def _spool_field(provider: object, value: object, name: str = "spool_ids") -> dict:
     return {"provider": provider, "name": name, "value": value, "units": None}

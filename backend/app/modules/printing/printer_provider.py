@@ -40,6 +40,7 @@ from printstash_core.printers import (
     TuningControl,
 )
 from printstash_core.printers.catalog import PROVIDER_DEFINITIONS
+from printstash_core.printers.moonraker_spoolman import SpoolmanObservation
 from printstash_core.printers.snapmaker_u1 import (
     SNAPMAKER_U1_CAPABILITIES,
     SNAPMAKER_U1_VARIANT,
@@ -319,6 +320,12 @@ class MoonrakerProvider(DelegatingProvider):
     async def server_info(self) -> dict[str, Any]:
         return await self._call("server_info")
 
+    async def inspect_spoolman(self) -> SpoolmanObservation:
+        return cast(SpoolmanObservation, await self._call("inspect_spoolman"))
+
+    async def aclose(self) -> None:
+        await self._call("aclose")
+
     @staticmethod
     def config_from_model(printer: Printer) -> MoonrakerConfig:
         return MoonrakerConfig(
@@ -402,6 +409,7 @@ class SnapmakerU1Provider(MoonrakerProvider):
         *,
         filament_types: Sequence[str | None] | None = None,
         still_wanted: Callable[[], Awaitable[bool]] | None = None,
+        before_start: Callable[[], Awaitable[object]] | None = None,
     ) -> dict[str, Any]:
         self._check("start")
         return await self._call(
@@ -410,6 +418,7 @@ class SnapmakerU1Provider(MoonrakerProvider):
             tool_map,
             filament_types=filament_types,
             still_wanted=still_wanted,
+            before_start=before_start,
         )
 
     async def reset_tool_map(self) -> None:
@@ -424,6 +433,14 @@ class PrusaLinkProvider(DelegatingProvider):
     provider = PrinterProvider.PRUSALINK
     capabilities = PROVIDER_DEFINITIONS[ProviderId.PRUSALINK].capabilities
     client_error = PrusaLinkError
+
+    async def start(
+        self,
+        remote_filename: str,
+        *,
+        before_publish: Callable[[], Awaitable[None]] | None = None,
+    ) -> dict[str, Any]:
+        return await self._call("start", remote_filename, before_publish=before_publish)
 
     @staticmethod
     def config_from_model(printer: Printer) -> PrusaLinkConfig:

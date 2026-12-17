@@ -10,7 +10,6 @@ bounded read has to keep.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from datetime import timedelta
 
 import pytest
@@ -21,6 +20,7 @@ from app.core.time import utcnow
 from app.db.models import (
     File,
     JobPriority,
+    MaterialSource,
     Model,
     OperatorGateState,
     Printer,
@@ -28,7 +28,12 @@ from app.db.models import (
     PrintJobState,
 )
 from app.modules.printing import fleet
-from tests.factories import a_gcode_artifact, build_print_job, build_printer
+from tests.factories import (
+    a_gcode_artifact,
+    build_material_slot,
+    build_print_job,
+    build_printer,
+)
 from tests.factories.library_scale import build_library_at_scale
 from tests.factories.print_history_scale import build_print_history_at_scale
 from tests.fakes.sqlite_work import sqlite_work
@@ -41,6 +46,23 @@ def _row(summary: dict[str, object], printer: Printer) -> dict[str, object]:
 
 
 class TestFleetSummaryAttention:
+    def test_omits_moonraker_reference_from_loaded_slots(
+        self, db_session: Session, printer: Printer
+    ) -> None:
+        build_material_slot(
+            db_session,
+            printer,
+            source=MaterialSource.MOONRAKER_SPOOLMAN,
+            spool_id=7,
+            spool_filament_id=70,
+            color_hex="#FF0000",
+        )
+
+        row = _row(fleet.fleet_summary(db_session, {printer.id}), printer)
+
+        assert row["loaded_slots"] == []
+        assert row["loaded_material_slots"] == []
+
     def test_counts_a_failed_print_from_history_as_needing_attention(
         self, db_session: Session, printer: Printer, artifact: File
     ) -> None:
@@ -204,29 +226,6 @@ class TestFleetSummaryPrinterRow:
         row = _row(fleet.fleet_summary(db_session, {printer.id}), printer)
 
         assert (row["next_job_id"], row["next_priority"]) == (rush.id, JobPriority.RUSH)
-
-
-def _drop_planner_statistics(session: Session) -> None:
-    connection = session.connection()
-    if connection.exec_driver_sql(
-        "SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'"
-    ).first():
-        connection.exec_driver_sql("DELETE FROM sqlite_stat1")
-        # The planner keeps the statistics it loaded until told to reload them.
-        connection.exec_driver_sql("ANALYZE sqlite_schema")
-    session.commit()
-
-
-@pytest.fixture
-def no_planner_statistics(db_session: Session) -> Iterator[None]:
-    """Start from an installed vault's planner, which has no statistics.
-
-    Other tests ANALYZE the shared database and the per-test wipe keeps
-    ``sqlite_stat1``, so their estimates for empty tables would pick this plan.
-    """
-    _drop_planner_statistics(db_session)
-    yield
-    _drop_planner_statistics(db_session)
 
 
 @pytest.mark.usefixtures("no_planner_statistics")

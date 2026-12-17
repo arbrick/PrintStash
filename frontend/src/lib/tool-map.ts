@@ -33,14 +33,14 @@ export function toolSlots(slots: readonly MaterialSlotRead[]): ToolSlot[] {
   );
 }
 
-function rgb(color: string | null): number[] | null {
+function channels(color: string | null): number[] | null {
   const match = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(color ?? "");
   return match ? match.slice(1).map((part) => Number.parseInt(part, 16)) : null;
 }
 
 function score(filament: JobFilament, slot: ToolSlot): number {
-  const wanted = rgb(filament.color);
-  const loaded = rgb(slot.color_hex);
+  const wanted = channels(filament.color);
+  const loaded = channels(slot.color_hex);
   const distance =
     wanted && loaded
       ? wanted.reduce((sum, value, index) => sum + (value - loaded[index]) ** 2, 0)

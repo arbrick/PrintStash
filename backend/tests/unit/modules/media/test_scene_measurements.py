@@ -4,8 +4,6 @@ Bounds/counts describe referenced placed surfaces. Signed volume is additive
 for raw closed resources, while unresolved welding is an explicit later phase.
 """
 
-from types import SimpleNamespace
-
 import numpy as np
 import pytest
 import trimesh
@@ -21,6 +19,7 @@ from printstash_core.mesh.similarity.components import (
     MeshResource,
 )
 
+from app.modules.media import mesh_measurements, mesh_resources, native_render
 from app.modules.media.mesh_measurements import geometry_from_mesh
 from app.modules.media.mesh_resources import materialize_scene
 from app.modules.media.scene_measurements import (
@@ -38,6 +37,26 @@ def resource() -> MeshResource:
 
 
 class TestMeasureScene:
+    def test_accepts_an_admitted_scene_without_reexpansion(self, resource, monkeypatch):
+        transform = np.eye(4)
+        transform[0, 3] = 50
+        scene = ExpandedScene(
+            (resource,), (Instance("part", np.eye(4)), Instance("part", transform))
+        )
+        prepared = mesh_resources.PreparedScene(scene)
+        expected = measure_scene(scene)
+
+        def unexpected(*args):
+            pytest.fail("the private scene has already passed admission")
+
+        monkeypatch.setattr(mesh_resources, "expand_scene", unexpected)
+        actual = measure_scene(prepared)
+
+        assert actual == expected
+        assert actual.bounds_max == (60.0, 20.0, 30.0)
+        assert actual.triangle_count == 8
+        assert actual.volume == VolumeMeasured(2000.0)
+
     def test_measures_64_placements_from_unique_source(self, resource, monkeypatch):
         transforms = np.tile(np.eye(4), (64, 1, 1))
         transforms[:, 0, 3] = np.arange(64) * 50
@@ -49,6 +68,7 @@ class TestMeasureScene:
             resource.faces.tobytes(),
             transforms.tobytes(),
         )
+        monkeypatch.setattr(native_render, "kernels", lambda: None)
         constructor = trimesh.Trimesh
         constructed_faces = []
 
@@ -386,7 +406,7 @@ class TestMeasureScene:
         def broken_integral(*args, **kwargs):
             raise ArithmeticError("kernel_failed")
 
-        monkeypatch.setattr(trimesh.triangles, "mass_properties", broken_integral)
+        monkeypatch.setattr(mesh_measurements, "signed_batch_volume", broken_integral)
         scene = ExpandedScene((resource,), (Instance("part", np.eye(4)),))
         measured = measure_scene(scene)
         assert measured.geometry == {
@@ -406,7 +426,9 @@ class TestMeasureScene:
         def unavailable_integral(*args, **kwargs):
             raise MemoryError("volume_budget")
 
-        monkeypatch.setattr(trimesh.triangles, "mass_properties", unavailable_integral)
+        monkeypatch.setattr(
+            mesh_measurements, "signed_batch_volume", unavailable_integral
+        )
         scene = ExpandedScene((resource,), (Instance("part", np.eye(4)),))
         measured = measure_scene(scene)
         assert measured.geometry == {
@@ -499,9 +521,11 @@ class TestMeasureScene:
         self, resource, monkeypatch
     ):
         def nonfinite_integral(*args, **kwargs):
-            return SimpleNamespace(volume=float("nan"))
+            return float("nan")
 
-        monkeypatch.setattr(trimesh.triangles, "mass_properties", nonfinite_integral)
+        monkeypatch.setattr(
+            mesh_measurements, "signed_batch_volume", nonfinite_integral
+        )
         scene = ExpandedScene((resource,), (Instance("part", np.eye(4)),))
         original = resource.vertices.tobytes(), resource.faces.tobytes()
 

@@ -1,17 +1,21 @@
 """Optional native CPU kernels for generated studio images.
 
 The image ships ``printstash_native`` (``backend/rust``, PyO3). When it is
-present and speaks this adapter's ``ABI``, CPU renders use its floor-grid pass
-and its cover rasteriser; otherwise they use the NumPy reference in
+present and speaks this adapter's ``ABI``, CPU renders can use native studio
+normals, floor grid and cover rasterisation. The NumPy reference lives in
 ``printstash_core``. Both produce the same bytes:
 
+* vertex groups keep the sorted position IDs of the extent-relative grid;
+* face normals and angle cosines preserve float64 intermediates and the
+  component sum order. NumPy computes angles and resolves crease thresholds
+  that depend on the running BLAS implementation;
 * the floor grid evaluates its per-column and per-row vectors with the
   reference expressions (NumPy promotion included) and keeps ``hypot``/``pow``
   in NumPy on the compact candidates;
-* the rasteriser keeps the reference's face and pixel batches, depth-tie order
-  and float64 normal arithmetic. Native shading replaces NumPy's only after a
-  per-process self-check on the running CPU (OpenBLAS ``@`` and ``pow`` vary
-  by CPU); a failed check keeps NumPy shading.
+* the rasteriser keeps face order, depth ties and float64 normal arithmetic.
+  The fused path batches winning pixels within a face chunk. It runs only
+  after a per-process shader check (OpenBLAS ``@`` and ``pow`` vary by CPU).
+  A failed check keeps the original pixel batches and NumPy shading.
 
 Nothing here decides *whether* a render happens on the CPU: GPU eligibility,
 supersampling, limits and cancellation stay with their owners. Importing this
@@ -20,10 +24,15 @@ module never imports the extension; :func:`kernels` does, once per process.
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
+from enum import STRICT, Enum, IntFlag, auto
+from functools import cache
+from importlib import import_module
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
@@ -35,6 +44,7 @@ from printstash_core.mesh.floor_grid import (
     GRID_RGB,
     paint_reference,
 )
+from printstash_core.mesh.render_geometry import face_frame_reference
 
 from app.core.logging import get_logger
 from app.modules.media.mesh_telemetry import NativeRenderState, RendererStats
@@ -42,6 +52,7 @@ from app.modules.media.mesh_telemetry import NativeRenderState, RendererStats
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
+    from printstash_core.mesh.similarity.fingerprint import EdgeCounter
 
 logger = get_logger(__name__)
 
@@ -57,8 +68,8 @@ _REQUIRED = (
 )
 # The rasteriser's frame is bounded by the largest studio raster (640 × 480 at
 # 2x, or 1280 × 960 at 1x); anything larger keeps the reference.
-_MAX_WIDTH, _MAX_HEIGHT = 1280, 960
-# A template waits this long for its shader verification subprocess.
+MAX_WIDTH, MAX_HEIGHT = 1280, 960
+# Upper bound for an isolated render compatibility check.
 _VERIFY_SECONDS = 60
 # Normals compared by the shader self-check, and how many per comparison.
 _SELF_CHECK_NORMALS = 200_000
@@ -89,8 +100,34 @@ class NativeStats:
     # ASCII STL sources read by the native reader or the Python reader.
     ascii_native_reads: int = 0
     ascii_reference_reads: int = 0
+    # OBJ preview sources read natively, declined to the Python reader, or
+    # read by it without a compatible module.
+    obj_native_reads: int = 0
+    obj_declined_reads: int = 0
+    obj_reference_reads: int = 0
     # Hits on a verdict another process (the worker template) computed.
     inherited_shader_hits: int = 0
+
+
+class StudioCheck(IntFlag, boundary=STRICT):
+    """Independent host comparisons. Zero means that every check declined."""
+
+    SHADER = auto()
+    ROTATION = auto()
+    VERTICES = auto()
+    PILLOW = auto()
+    CREASE_SUMS = auto()
+
+
+# A template only certifies its own module. A missing verdict leaves the
+# existing per-process checks in force, including in freshly spawned workers.
+_template_checks: tuple[ModuleType, StudioCheck] | None = None
+
+
+def template_checks(module: ModuleType) -> StudioCheck | None:
+    if _template_checks is None or _template_checks[0] is not module:
+        return None
+    return _template_checks[1]
 
 
 _stats = NativeStats()
@@ -112,6 +149,25 @@ def record_ascii(*, native: bool) -> None:
         _stats.ascii_native_reads += 1
     else:
         _stats.ascii_reference_reads += 1
+
+
+class ObjRead(Enum):
+    """How ``native_obj`` handled one OBJ preview source."""
+
+    NATIVE = "native"
+    DECLINED = "declined"
+    REFERENCE = "reference"
+
+
+def record_obj(read: ObjRead) -> None:
+    """Count one OBJ preview source read (``native_obj``)."""
+    match read:
+        case ObjRead.NATIVE:
+            _stats.obj_native_reads += 1
+        case ObjRead.DECLINED:
+            _stats.obj_declined_reads += 1
+        case ObjRead.REFERENCE:
+            _stats.obj_reference_reads += 1
 
 
 def counters() -> NativeStats:
@@ -154,7 +210,7 @@ def kernels() -> ModuleType | None:
         return _module
     started = time.perf_counter_ns()
     try:
-        import printstash_native as module
+        module = import_module("printstash_native")
     except ImportError as exc:
         _settle(NativeRenderState.MISSING, None, started, type(exc).__name__)
         return None
@@ -199,24 +255,10 @@ def _default_shader() -> tuple[Any, Any]:
     )
 
 
-def warm() -> None:
-    """Load the kernels and adopt a verdict for the default studio shader.
-
-    The worker template calls this once, so every job forked from it inherits
-    the verdict instead of repeating the self-check. The check itself runs in
-    a short-lived subprocess of the same interpreter, environment and CPU: it
-    calls NumPy's BLAS, whose first call reserves buffers that would enlarge
-    the template's address space (which bounds which jobs it may fork). If the
-    subprocess gives no verdict, none is recorded and each job checks itself.
-    """
+def _verify_in_interpreter() -> bool | None:
+    """Standalone image check, outside a single-threaded worker template."""
     import subprocess
 
-    if kernels() is None:
-        return
-    params = _shader_key(*_default_shader())
-    if params is None or params in _verified:
-        return
-    started = time.perf_counter_ns()
     try:
         reply = subprocess.run(  # nosec B603 - fixed argv; no shell
             [sys.executable, "-m", __name__, "--verify-default"],
@@ -229,7 +271,7 @@ def warm() -> None:
         )
     except OSError, subprocess.TimeoutExpired:
         logger.exception("native_render_shader_verification_failed")
-        return
+        return None
     verdict = reply.stdout.strip().splitlines()[-1:] if reply.returncode == 0 else []
     if verdict not in ([b"verified=true"], [b"verified=false"]):
         logger.warning(
@@ -237,8 +279,39 @@ def warm() -> None:
             reply.returncode,
             reply.stderr.strip().splitlines()[-1:],
         )
+        return None
+    return verdict == [b"verified=true"]
+
+
+def warm(
+    verify: Callable[[ModuleType], StudioCheck | None] | None = None,
+) -> None:
+    """Adopt a default shader verdict without initializing BLAS here.
+
+    Its scratch buffers enlarge the template and can exclude smaller jobs
+    from forking. The template supplies its isolated full check. Standalone
+    callers only need the shader and cannot assume it is safe to fork.
+    """
+    global _template_checks
+    module = kernels()
+    if module is None:
         return
-    ok = verdict == [b"verified=true"]
+    params = _shader_key(*_default_shader())
+    if params is None or params in _verified:
+        return
+    started = time.perf_counter_ns()
+    if verify is None:
+        ok = _verify_in_interpreter()
+        if ok is None:
+            return
+    else:
+        checks = verify(module)
+        if checks is None:
+            logger.warning("native_render_template_verification_unavailable")
+            return
+        _template_checks = (module, checks)
+        ok = StudioCheck.SHADER in checks
+
     elapsed = time.perf_counter_ns() - started
     # The subprocess, not this process, ran the check: forks count it inherited.
     _verified[params] = (ok, -1)
@@ -254,7 +327,7 @@ def warm() -> None:
 
 
 def _verify_default() -> bool:
-    """Run the default shader's self-check here (the ``--verify-default`` child)."""
+    """Run the shader comparison inside the isolated verifier."""
     module = kernels()
     if module is None:
         raise RuntimeError("native_render_kernels_unavailable")
@@ -268,6 +341,118 @@ def _verify_default() -> bool:
 # ---------------------------------------------------------------------------
 # Floor grid
 # ---------------------------------------------------------------------------
+
+
+def edge_counter() -> EdgeCounter | None:
+    """Adapt indexed faces for both fingerprinting and verification."""
+    import numpy as np
+
+    compute = getattr(kernels(), "indexed_edges", None)
+    if compute is None:
+        return None
+
+    def count(faces: NDArray[np.int64], vertices: int) -> tuple[int, bool, bool]:
+        return compute(
+            np.require(faces, dtype=np.int64, requirements=["C", "A"]), vertices
+        )
+
+    return count
+
+
+def weld_ids(vertices: NDArray[np.float32], step: float) -> NDArray[np.int64] | None:
+    """Pack relative studio coordinates only within the native grid's domain."""
+    import numpy as np
+
+    weld = getattr(kernels(), "weld_ids", None)
+    if (
+        weld is None
+        or vertices.dtype != np.float32
+        or not vertices.flags.c_contiguous
+        or not 1 <= len(vertices) <= 6_000_000
+        or not math.isfinite(step)
+        or step <= 0
+    ):
+        return None
+    # A variable-length packet header can leave a contiguous view at an
+    # unaligned offset. PyO3 needs aligned floats even for read-only access.
+    ids = weld(np.require(vertices, requirements=["ALIGNED"]), step)
+    return None if ids is None else np.frombuffer(ids, dtype=np.int64)
+
+
+def face_frame(
+    points: NDArray[np.float32],
+) -> tuple[NDArray[np.float32], NDArray[np.float64]]:
+    """Keep the reference for older extensions and custom batch sizes."""
+    import numpy as np
+
+    frame = getattr(kernels(), "face_frame", None)
+    if (
+        frame is None
+        or points.dtype != np.float32
+        or not points.flags.c_contiguous
+        or not 1 <= len(points) <= 64_000
+    ):
+        return face_frame_reference(points)
+    normals, cosines = frame(np.require(points, requirements=["ALIGNED"]))
+    return (
+        np.frombuffer(normals, dtype=np.float32).reshape(len(points), 3),
+        np.frombuffer(cosines, dtype=np.float64).reshape(len(points), 3),
+    )
+
+
+@cache
+def _ordered_crease_sums(max_degree: int) -> bool:
+    """Only enable streaming sums when masked matrix products add in order."""
+    import numpy as np
+
+    for degree in range(2, max_degree + 1):
+        i = np.arange(degree)
+        mask = (i[:, None] + i[None, :]) % 5 != 3
+        terms = np.linspace(-1, 1, degree * 3, dtype=np.float32).reshape(degree, 3)
+        terms[1::3] *= np.float32(1e-7)
+        ordered = np.cumsum(mask[:, :, None] * terms, axis=1)[:, -1]
+        if not np.array_equal(mask @ terms, ordered):
+            return False
+    return True
+
+
+def _can_stream_creases(module: ModuleType) -> bool:
+    checks = template_checks(module)
+    if checks is not None:
+        return StudioCheck.CREASE_SUMS in checks
+    return _ordered_crease_sums(module.MAX_CREASE_DEGREE)
+
+
+def crease_normals(
+    face_normals: NDArray[np.float32],
+    angles: NDArray[np.float32],
+    corner_positions: NDArray[np.int32],
+    position_count: int,
+    crease: float,
+    coplanar: float,
+) -> tuple[NDArray[np.float32], NDArray[np.uint32]] | None:
+    """Keep legacy builds and custom geometry outside the native limits portable."""
+    import numpy as np
+
+    module = kernels()
+    compute = getattr(module, "crease_normals", None)
+    if (
+        module is None
+        or compute is None
+        or not 1 <= len(face_normals) <= 2_000_000
+        or not 1 <= position_count <= 6_000_000
+        or not all(
+            a.flags.c_contiguous for a in (face_normals, angles, corner_positions)
+        )
+        or not _can_stream_creases(module)
+    ):
+        return None
+    output, pending = compute(
+        face_normals, angles, corner_positions, position_count, crease, coplanar
+    )
+    return np.frombuffer(output, np.float32).reshape(-1, 3), np.frombuffer(
+        pending, np.uint32
+    )
 
 
 def paint_floor_grid(
@@ -499,6 +684,11 @@ def _self_check(
 # ---------------------------------------------------------------------------
 
 
+def record_studio(chunks: int, batches: int) -> None:
+    _stats.raster_native += chunks
+    _stats.shade_native_blocks += batches
+
+
 def rasterise(
     img: Any,
     zbuf: Any,
@@ -523,8 +713,8 @@ def rasterise(
         or normals.dtype != np.float64
         or not zbuf.flags.c_contiguous
         or not img.flags.c_contiguous
-        or not 1 <= width <= _MAX_WIDTH
-        or not 1 <= height <= _MAX_HEIGHT
+        or not 1 <= width <= MAX_WIDTH
+        or not 1 <= height <= MAX_HEIGHT
     ):
         _stats.raster_reference += 1
         return core._rasterise_triangles(

@@ -1,8 +1,8 @@
 """Personal Statistics dashboards: named arrangements of panels, one owner each.
 
-A panel only describes what to read. Every panel's figures come from the
-statistics catalog at view time, under the viewer's own permissions, so a
-dashboard never stores numbers and never widens what its owner may see.
+A panel only describes what to read. The Statistics catalog and cost reports
+authorize their own reads at view time. A dashboard stores only the layout and
+its read configuration.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import json
 from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 from sqlalchemy.exc import IntegrityError
@@ -24,8 +25,14 @@ from app.modules.analytics.metric_catalog import (
     MetricFilter,
     MetricKind,
 )
+from app.schemas.cost_reports import MAX_DAYS
+from app.schemas.expenses import CurrencyCode
 
+# The Overview renders every panel at once, so it stays small. A dashboard
+# pages its panels on screen, so only one page reads at a time and it can
+# hold the whole catalog.
 MAX_PANELS = 24
+MAX_DASHBOARD_PANELS = 60
 
 
 class DashboardMeasure(StrEnum):
@@ -87,12 +94,15 @@ class SortDirection(StrEnum):
     DESCENDING = "desc"
 
 
-class _Panel(BaseModel):
+class _PanelLayout(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: PanelId
     # Columns of the three-column dashboard grid.
     width: Literal[1, 2, 3] = 1
+
+
+class _Panel(_PanelLayout):
     # Every print panel can be narrowed to one collection or material.
     collection_id: CollectionScope
     material_type: MaterialScope
@@ -175,6 +185,33 @@ class CatalogPanel(_Panel, _Ranked):
         return self
 
 
+class CostReportMetric(StrEnum):
+    ATTEMPT_ENERGY = "attempt_energy"
+    MANUFACTURING = "manufacturing"
+    LOSS = "loss"
+    DELIVERY = "delivery"
+    PERIOD_EXPENSES = "period_expenses"
+
+
+class CostReportPanel(_PanelLayout):
+    """A rolling, single-currency view of the administrative cost report."""
+
+    kind: Literal["cost_report"]
+    metric: CostReportMetric
+    scope: Literal["global"]
+    days: Annotated[int, Field(strict=True, ge=1, le=MAX_DAYS)]
+    currency: CurrencyCode
+    timezone: Annotated[str, Field(min_length=1, max_length=128)]
+
+    @model_validator(mode="after")
+    def _valid_timezone(self) -> CostReportPanel:
+        try:
+            ZoneInfo(self.timezone)
+        except (ValueError, ZoneInfoNotFoundError) as error:
+            raise ValueError("Invalid report timezone") from error
+        return self
+
+
 DashboardPanel = Annotated[
     TrendPanel
     | FigurePanel
@@ -183,7 +220,8 @@ DashboardPanel = Annotated[
     | PrinterPanel
     | FailureCausesPanel
     | MaterialsPanel
-    | CatalogPanel,
+    | CatalogPanel
+    | CostReportPanel,
     Field(discriminator="kind"),
 ]
 _PANELS = TypeAdapter(list[DashboardPanel])
@@ -201,7 +239,7 @@ class DashboardCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: DashboardName
-    panels: list[DashboardPanel] = Field(default_factory=list, max_length=MAX_PANELS)
+    panels: list[DashboardPanel] = Field(default_factory=list, max_length=MAX_DASHBOARD_PANELS)
 
     @model_validator(mode="after")
     def _panels_distinct(self) -> DashboardCreate:
@@ -213,7 +251,7 @@ class DashboardUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: DashboardName | None = None
-    panels: list[DashboardPanel] | None = Field(default=None, max_length=MAX_PANELS)
+    panels: list[DashboardPanel] | None = Field(default=None, max_length=MAX_DASHBOARD_PANELS)
 
     @model_validator(mode="after")
     def _panels_distinct(self) -> DashboardUpdate:

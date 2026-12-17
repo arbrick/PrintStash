@@ -7,6 +7,105 @@ totals. The dashboard and monthly export are administrator reports. This guide
 also describes the internal metrics catalog. Some catalog entries do not yet
 have a chart or a public endpoint.
 
+## Printer electricity
+
+An administrator can connect a smart plug under **Settings → Energy**. For a
+mixed fleet, add the Home Assistant server once and select the sensors of
+each outlet on its printer. PrintStash only reads meter data. It does not
+switch outlets or change printer power.
+
+1. Choose **Add connection → Home Assistant**. Enter the server URL as seen
+   from the PrintStash host and a long-lived token for a dedicated account
+   with the minimum permissions available. Prefer HTTPS. The optional HTTP
+   setting sends credentials unencrypted.
+2. On the printer's **Telemetry** tab, find the relevant sensors. Choose a
+   cumulative energy counter in Wh or kWh if possible. A power sensor in W
+   or kW can supplement it or provide an estimate on its own. Identify a
+   total derived from power as an estimate. Check that the outlet powers
+   this printer alone.
+3. Set the sensor update interval to match the reporting device. A faster
+   poll cannot create a fresh observation. Choose **Test reading**, compare
+   the value and unit with Home Assistant, then confirm the assignment.
+   Test again if the result has expired or the device has changed.
+4. Configure the printer tariff where needed. Calendar bands use local time
+   in the chosen IANA zone. Revision start times are UTC. The calendar in
+   force at the start of a print prices its intervals, including across
+   daylight-saving transitions. If a single untimed total spans different
+   prices, review the electricity charge manually.
+
+The server accepts private network destinations within
+`VAULT_ENERGY_ALLOWED_NETWORKS`. Use `VAULT_ENERGY_DENIED_NETWORKS` to exclude
+subnets. Both settings take comma-separated CIDR ranges. Configure
+`VAULT_ENERGY_CA_PEM` for a private certificate authority. Keep the installation's
+secret encryption key with the backup credentials. After a restore, check
+the server identity and credentials, then test and assign outlets again.
+Rotate an expired token on the existing connection. Changing the server
+address ends existing assignments.
+
+Direct Shelly Gen2 and Tasmota MQTT support is experimental. Shelly readings
+have a collection window rather than a verified measurement instant. For
+Tasmota use a TLS broker, a read-only account and a single
+`tele/<device>/SENSOR` topic. Short subscriptions can miss messages. For
+Tasmota devices already in Home Assistant, select their sensors there.
+
+A repeated or stale reading does not extend coverage. A counter reset,
+an implausible jump or a meter change breaks the series. Uncertain intervals
+between two prints remain unassigned. A measured zero is different from a
+gap. The maintenance Job retains recent readings for 30 days and hourly
+summaries for 365 days. It can keep raw evidence longer while reconciliation
+is pending. Daily summaries and saved receipts outlive those windows.
+Optional per-printer alerts cover missing data, rejected credentials, high
+idle consumption and cost deviation. An alert stays open until there is
+evidence of recovery. Idle consumption requires confirmed inactivity.
+
+## From a print to a delivery
+
+**Attempt history** preserves physical runs, including failed attempts before
+a retry. A failed transfer alone does not count as a print. Users with access
+to the printer and Model can inspect energy evidence. Administrators can
+review the financial breakdown, explain overrides and close a receipt.
+Each attempt uses one energy source. Alternatives such as printer history
+are shown for comparison. When more evidence arrives after closure, review
+the proposed change before saving a correction. Previous revisions remain
+available.
+
+If G-code analysis finishes later, PrintStash can fill in missing material
+estimates from the same file revision and plate using the original rates.
+If the source disappeared or changed, check the material warning in the
+attempt or cost report. Confirm the quantity, price and currency before
+closing. A manual entry without a linked printer shows its recorded start
+time but cannot draw consumption from a smart plug.
+
+In **Statistics → Costs**, administrators can do the following.
+
+- **Expenses** stores reusable templates with a currency, applicable scopes
+  and effective dates. A period expense such as workshop rent has its own
+  date and stays outside the unit price. An Artifact budget estimates a
+  future run. It does not add a second charge to a completed run.
+- **Production lots** groups attempts that produced a set of pieces. Include
+  failed prints that belong to the run, confirm the accepted quantity, and
+  review costs before closing. Zero accepted pieces records a loss without a
+  unit price. Closing fixes the manufacturing share of each accepted piece.
+- **Shipments** selects available pieces from one or more closed lots in the
+  same currency. Add the box and postage once for the shipment. Review the
+  allocation before reserving and dispatching. For three pieces, a 5.01 EUR
+  logistics charge adds 1.67 EUR per piece. If the total does not divide
+  evenly, the first positions receive the extra minor units. Splitting a
+  lot between deliveries preserves each original manufacturing share.
+  A return records which pieces go back into stock. Enter a separate credit
+  for a refunded charge. Returning an item alone does not reverse postage.
+- **Reports** groups results by local day and currency. Attempt completion,
+  lot closure, dispatch and expense dates answer different questions. Do not
+  add the same manufacturing cost across these views. The CSV ZIP includes
+  attempts, entries, positions, readings and a manifest for the selected
+  cutoff. Unknown values stay blank. A report covers at most 93 elapsed days
+  and has row and size limits. Shorten the range if it exceeds a limit.
+
+Add a cost panel in **Statistics → Dashboards** to save a metric, rolling
+period, currency and time zone. The figures cover the whole workspace and
+require administrator access on every read. Cost reports and receipts use
+the transactional database even when optional analytics is unavailable.
+
 ## Which records count
 
 Print metrics use completed, failed, and cancelled jobs, including jobs started
@@ -34,7 +133,10 @@ A date labels the start of its local bucket. A local day can contain 23 or
 The dashboard's **average filament per print** divides total effective grams
 by the number of completed jobs with known effective grams. Its cost and
 filament series count completed jobs and sum known values in each bucket.
-The collection, Model, and filament rankings use completed job counts.
+The Overview and its printer table divide filament cost by the number of
+completed prints with a recorded cost. A recorded zero counts, and a missing
+cost leaves that print out of the average. The collection, Model, and
+filament rankings use completed job counts.
 The printer ranking uses print time, and the printer filament breakdown ranks
 by total known grams. The printer failure list ranks printers by failed job
 count and includes their completed count for context.
@@ -90,9 +192,9 @@ print analytics, and for all history, the Overview shows the earlier totals.
 Each signed-in user can also keep their own dashboards under **Statistics →
 Dashboards**. Nobody else sees them, administrators included. A dashboard
 holds up to 24 panels in a three-column grid. A panel stores only what to read,
-never figures: completed or failed prints, success rate, print hours, filament
-or production cost, each by day, week or month, by printer, or over the
-period. The other two kinds are failure causes and material use. Each panel
+never figures. It can show completed or failed prints, success rate, print
+hours, filament use or filament cost by day, week, month or printer, or over
+the period. The other two kinds are failure causes and material use. Each panel
 reads the catalog when the page loads, with the viewer's own permissions and
 the period chosen at the top of the page.
 
@@ -170,9 +272,10 @@ covers `[starts_at, ends_at)`. Both timestamps and the printer ID are required.
 The nullable state is `printing`, `idle`, `paused`, or `offline`. A null state
 represents coverage missing from the ledger.
 
-A sample covers at most its five-second capture slot. A newer sample can
-end the slot early. DuckDB keeps rebuildable hourly fragments from the
-ledger and joins adjacent fragments of the same state when reading. The
+A sample covers at most its recorded sampling interval (5, 15, 30 or 60
+seconds). Older samples without an interval cover five seconds. A newer
+sample can end the interval early. DuckDB keeps rebuildable hourly fragments
+from the ledger and joins adjacent fragments of the same state when reading. The
 reader clips intervals to the requested range and returns a gap for uncovered
 time, including before the earliest retained sample and after the last slot.
 After an upgrade, historical intervals are available immediately. The next
@@ -306,8 +409,9 @@ bucket. Older samples have null setpoints.
 
 The `step` defaults to `auto`. The available steps in ascending order are
 `5s`, `15s`, `30s`, `1m`, `5m`, `15m`, `1h`, `6h`, and `1d`. Automatic
-selection uses the finest step with at most 720 intersecting buckets.
-For example, an hour aligned to the five-second grid has 720 points at
+selection uses the finest step at least as long as the configured sampling
+interval with at most 720 intersecting buckets. For example, with five-second
+sampling, an hour aligned to the five-second grid has 720 points at
 `5s`. The same hour shifted by one second touches 721 buckets at `5s`
 and uses `15s`. A manual step must produce 30–2,000 points or the server
 returns HTTP 422. Counts include clipped buckets at both ends.
@@ -321,10 +425,13 @@ complete hour, quarter-hour, and minute rollups where they fit and uses raw
 samples for portions smaller than a minute.
 
 The UTC start of each bucket appears in `t`. Samples are counted within
-the half-open request range. Coverage gives the received online samples and
-the expected count based on the five-second cadence within the requested
-part of each bucket. Individual series also report the number of known
-values. A bucket with no known values has null measurements. A clipped
+the half-open request range. Coverage compares observed online time with
+the requested part of each bucket. Both durations are rounded up to
+five-second units. A 30-second sample can cover six five-second buckets.
+If the range starts partway through the sample, only the remaining time
+counts. Offline and missing time do not count as online.
+Individual series count actual readings only in the bucket where they were
+recorded. A bucket with no known values has null measurements. A clipped
 or still-open final bucket sets `partial_last`. The `state` intervals and
 `gaps` cover the returned portion of the request. Gaps distinguish recorded
 `offline` time, `no_data`, and missing time before the committed

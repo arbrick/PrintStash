@@ -1,11 +1,15 @@
 import { useId, useMemo, useState } from "react";
 
 import { DashboardPanelBody } from "@/components/statistics/dashboard-panel-body";
+import { Figure } from "@/components/statistics/figure";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import {
+  costDashboardText,
+  costMetricClock,
+  costPanelTemplates,
   panelTitle,
   PANEL_TEMPLATES,
   TOPIC_LABELS,
@@ -39,7 +43,8 @@ function TemplateCard({
   return (
     <label
       className={cn(
-        "flex cursor-action flex-col overflow-hidden rounded-lg border bg-card",
+        // Clipping, not scrolling, keeps the card's content height when the list scrolls.
+        "flex cursor-action flex-col overflow-clip rounded-lg border bg-card",
         checked && "border-primary ring-2 ring-ring/20",
       )}
     >
@@ -53,16 +58,29 @@ function TemplateCard({
         />
         <span className="text-sm font-semibold">{title(template)}</span>
       </span>
-      <span className="block px-3 pt-2.5" aria-hidden>
-        <DashboardPanelBody
-          panel={{ ...template.panel, id: template.key }}
-          windows={windows}
-          currency={currency}
-          preview
-        />
+      {/* A preview is a picture of the panel: nothing inside it can take focus or a click. */}
+      <span className="relative block h-32 shrink-0 overflow-hidden px-3 pt-2.5" aria-hidden inert>
+        {template.panel.kind === "cost_report" ? (
+          <Figure
+            label={costMetricClock(template.panel.metric)}
+            shown={null}
+            note={costDashboardText("costDashboards.range", {
+              days: template.panel.days,
+              currency: template.panel.currency,
+            })}
+          />
+        ) : (
+          <DashboardPanelBody
+            panel={{ ...template.panel, id: template.key }}
+            windows={windows}
+            currency={currency}
+            preview
+          />
+        )}
+        <span className="absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-card to-transparent" />
       </span>
-      <span id={noteId} className="px-3 pt-1 pb-3 text-sm text-muted-foreground">
-        {uiText(template.note)}
+      <span id={noteId} className="mt-auto px-3 pt-2 pb-3 text-sm text-muted-foreground">
+        {"note" in template ? uiText(template.note) : uiText("dashboards.costPreviewNote")}
       </span>
     </label>
   );
@@ -96,8 +114,11 @@ export function AddPanelsModal({
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const query = search.trim().toLocaleLowerCase();
   const offered = useMemo(
-    () => PANEL_TEMPLATES.filter((template) => admin || !template.admin),
-    [admin],
+    () =>
+      admin
+        ? [...PANEL_TEMPLATES, ...costPanelTemplates(currency)]
+        : PANEL_TEMPLATES.filter((template) => !template.admin),
+    [admin, currency],
   );
   const shown = offered.filter((template) =>
     query ? title(template).toLocaleLowerCase().includes(query) : template.topic === topic,
@@ -114,7 +135,8 @@ export function AddPanelsModal({
       else next.add(key);
       return next;
     });
-  const tooMany = picked.size > room;
+  const selected = offered.filter((template) => picked.has(template.key));
+  const tooMany = selected.length > room;
   return (
     <Modal
       open={open}
@@ -135,23 +157,19 @@ export function AddPanelsModal({
             </Button>
             <Button
               type="button"
-              disabled={picked.size === 0 || tooMany}
+              disabled={selected.length === 0 || tooMany}
               onClick={() => {
-                onAdd(
-                  offered
-                    .filter((template) => picked.has(template.key))
-                    .map((template) => template.panel),
-                );
+                onAdd(selected.map((template) => template.panel));
                 close();
               }}
             >
-              {uiText("dashboards.addCount", { count: picked.size })}
+              {uiText("dashboards.addCount", { count: selected.length })}
             </Button>
           </div>
         </div>
       }
     >
-      <div className="grid min-h-[28rem] md:grid-cols-[13rem_minmax(0,1fr)]">
+      <div className="grid h-[34rem] max-h-[70vh] md:grid-cols-[13rem_minmax(0,1fr)]">
         <div className="flex flex-col gap-0.5 border-b bg-muted/30 p-3 md:border-r md:border-b-0">
           <Input
             type="search"
@@ -182,7 +200,7 @@ export function AddPanelsModal({
             </button>
           ))}
         </div>
-        <div className="grid content-start gap-3 bg-background p-4 sm:grid-cols-2">
+        <div className="grid min-h-0 content-start gap-3 overflow-y-auto bg-background p-4 sm:grid-cols-2">
           {shown.length ? (
             shown.map((template) => (
               <TemplateCard

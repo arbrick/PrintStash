@@ -15,10 +15,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 from sqlmodel import Session
 
+from app.api.admission import RequestLimit
 from app.api.session_cookie import clear_session_cookie, set_session_cookie
 from app.core.config import settings
-from app.core.ratelimit import rate_limit
-from app.core.security import oauth2_scheme, require_user
+from app.core.security import require_user
 from app.db.models import User
 from app.db.session import get_session, get_session_factory
 from app.modules.identity import oidc
@@ -30,7 +30,6 @@ from app.modules.identity.auth import (
     create_refresh_token,
     invalidate_user_sessions,
     list_active_api_keys,
-    revoke_access_token,
     revoke_api_key,
     rotate_refresh_token,
 )
@@ -50,15 +49,12 @@ from app.schemas.auth import (
     UserRead,
 )
 
-# Drops this origin's HTTP cache (immutable thumbnails) at sign-in and sign-out.
-CLEAR_BROWSER_CACHE = '"cache"'
-
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 # Separate limiters: a login flood must not lock out clients that only need
 # to refresh an existing session.
-_login_rate_limit = rate_limit(10, 60.0)
-_refresh_rate_limit = rate_limit(10, 60.0)
+_login_rate_limit = RequestLimit("login", 10)
+_refresh_rate_limit = RequestLimit("refresh", 10)
 
 _OIDC_COOKIE_PATH = "/api/v1/auth/oidc"
 _OIDC_STATE_COOKIE = "printstash_oidc_state"
@@ -253,10 +249,9 @@ def login(
         if body.remember_me
         else None
     )
+    # No Clear-Site-Data: Chrome on Android holds the response until the cache
+    # is cleared, about a minute (#802). Cached thumbnails are account-scoped.
     set_session_cookie(response, access_token, max_age=max_age)
-    # Versioned thumbnails are cached as immutable; a new sign-in on a shared
-    # browser must not see the previous account's cached pictures.
-    response.headers["Clear-Site-Data"] = CLEAR_BROWSER_CACHE
     return TokenResponse(
         access_token=access_token,
         refresh_token=refresh_token,
@@ -310,15 +305,11 @@ def logout(
     body: LogoutRequest | None = None,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
-    token: str | None = Depends(oauth2_scheme),
 ) -> dict:
-    """Invalidate access token and optionally revoke refresh token."""
-    if token:
-        revoke_access_token(token)
+    """Sign out of all sessions for this account."""
     invalidate_user_sessions(session, current_user)
     session.commit()
     clear_session_cookie(response)
-    response.headers["Clear-Site-Data"] = CLEAR_BROWSER_CACHE
     return {"ok": True}
 
 

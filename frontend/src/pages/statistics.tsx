@@ -4,7 +4,7 @@ import { formatNumber } from "@/lib/format";
 import { currentLocale } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
-import { useCallback, useState } from "react";
+import { useCallback, useId, useState } from "react";
 import { Link } from "@/lib/link";
 import {
   Area,
@@ -21,15 +21,31 @@ import {
 } from "recharts";
 import { BarChart3, Settings2 } from "lucide-react";
 
+import { CostWorkspace } from "@/features/printers/cost-workspace";
 import { PrintInsights } from "@/components/print-insights";
 import { StatisticsSeries } from "@/components/statistics-series";
 import { CatalogRankings } from "@/components/statistics/catalog-rankings";
 import { RankingTable } from "@/components/statistics/ranking-table";
 import { StatisticsDashboards } from "@/components/statistics/statistics-dashboards";
+import { StatsRangePicker } from "@/components/statistics/stats-range-picker";
 import { OverviewDashboard } from "@/components/statistics/overview-dashboard";
 import { useSearchParams, useRouter, usePathname } from "@/lib/navigation";
 import { PrinterPrintHistory } from "@/components/printer-print-history";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ChartFill, ChartTooltipCard, ChartTooltipRow } from "@/components/ui/chart";
+import {
+  activeDot,
+  CHART_BAR_CURSOR,
+  CHART_COLUMN_MAX,
+  CHART_COLUMN_RADIUS,
+  CHART_GRID,
+  CHART_LINE_CURSOR,
+  CHART_MARGIN,
+  OUTCOME_STYLE,
+  CHART_STROKE_WIDTH,
+  CHART_TICK,
+  chartId,
+} from "@/lib/chart-style";
 import { PageContainer } from "@/components/ui/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { ErrorState } from "@/components/ui/error-state";
@@ -39,45 +55,12 @@ import { TabBar } from "@/components/ui/tabs";
 import { inputClasses } from "@/components/ui/input";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { usePrintStatistics, useVaultConfig } from "@/lib/queries";
-import type { StatsPeriod } from "@/lib/api";
+import { readStatsRange, writeStatsRange, type StatsRange } from "@/lib/stats-range";
 import { formatDuration } from "@/lib/format";
 import { formatCurrency } from "@/lib/currency";
 import { useI18n } from "@/lib/i18n";
 import { translateUiText } from "@/lib/locale";
 import type { CollectionStatRead, FilamentStatRead, PrintStatisticsRead } from "@/types";
-
-const PERIODS: { value: StatsPeriod; label: string }[] = [
-  {
-    value: "7d",
-    get label() {
-      return uiText("7 days");
-    },
-  },
-  {
-    value: "30d",
-    get label() {
-      return uiText("30 days");
-    },
-  },
-  {
-    value: "90d",
-    get label() {
-      return uiText("90 days");
-    },
-  },
-  {
-    value: "1y",
-    get label() {
-      return uiText("1 year");
-    },
-  },
-  {
-    value: "all",
-    get label() {
-      return uiText("All time");
-    },
-  },
-];
 
 const METRICS = [
   {
@@ -124,13 +107,20 @@ const CHART_TYPES = [
 type ChartType = (typeof CHART_TYPES)[number]["id"];
 
 const ACCENT = "var(--chart-1)";
-const CHROME = "var(--chart-grid)";
-const AXIS_TICK = { fill: "var(--muted-foreground)" } as const;
-const CURSOR_FILL = { fill: CHROME, fillOpacity: 0.18 } as const;
-const CURSOR_LINE = { stroke: ACCENT, strokeOpacity: 0.4 } as const;
 
 /** SVG presentation attributes recharts draws the tooltip cursor with. */
-type ChartCursor = typeof CURSOR_FILL | typeof CURSOR_LINE;
+type ChartCursor = typeof CHART_BAR_CURSOR | typeof CHART_LINE_CURSOR;
+
+/** A bucket's label: a day, or a month for monthly buckets. */
+function bucketLabel(value: string, style: "short" | "long") {
+  const monthly = value.length === 7;
+  return new Intl.DateTimeFormat(currentLocale(), {
+    month: style === "long" && monthly ? "long" : "short",
+    ...(monthly
+      ? { year: "numeric" }
+      : { day: "numeric", ...(style === "long" && { weekday: "short", year: "numeric" }) }),
+  }).format(new Date(`${monthly ? `${value}-01` : value}T00:00:00`));
+}
 
 function ChartTooltip({
   active,
@@ -138,12 +128,14 @@ function ChartTooltip({
   label,
   valueLabel,
   formatValue,
+  bar,
 }: {
   active?: boolean;
   payload?: { value?: number | string }[];
   label?: string | number;
   valueLabel: string;
   formatValue?: (v: number) => string;
+  bar: boolean;
 }) {
   useUiLocale();
   const { locale } = useI18n();
@@ -151,13 +143,14 @@ function ChartTooltip({
   const raw = payload[0]?.value;
   const text = formatValue && raw != null ? formatValue(Number(raw)) : String(raw ?? "");
   return (
-    <div className="rounded-md border border-border bg-popover px-3 py-2 text-xs shadow-md">
-      {label != null && <div className="mb-0.5 font-semibold text-foreground">{label}</div>}
-      <div className="text-muted-foreground">
-        {translateUiText(locale, valueLabel)}:{" "}
-        <span className="font-medium text-foreground">{text}</span>
-      </div>
-    </div>
+    <ChartTooltipCard title={label == null ? null : bucketLabel(String(label), "long")}>
+      <ChartTooltipRow
+        bar={bar}
+        color={ACCENT}
+        label={translateUiText(locale, valueLabel)}
+        value={text}
+      />
+    </ChartTooltipCard>
   );
 }
 
@@ -210,35 +203,6 @@ function MetricCard({ label, value }: { label: string; value: string }) {
         {value}
       </div>
     </div>
-  );
-}
-
-function PeriodSelector({
-  period,
-  onChange,
-}: {
-  period: StatsPeriod;
-  onChange: (period: StatsPeriod) => void;
-}) {
-  const { t } = useI18n();
-  return (
-    <label className="inline-flex items-center gap-2 whitespace-nowrap text-xs text-foreground">
-      {t("Period")}
-      <select
-        value={period}
-        onChange={(event) => {
-          const selected = PERIODS.find((option) => option.value === event.target.value);
-          if (selected) onChange(selected.value);
-        }}
-        className={`${inputClasses} h-9 w-auto`}
-      >
-        {PERIODS.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    </label>
   );
 }
 
@@ -357,39 +321,39 @@ function TimeSeriesCard({
         ? formatFilament(v)
         : String(Math.round(v));
 
-  const grid = <CartesianGrid vertical={false} stroke={CHROME} strokeOpacity={0.65} />;
+  const fillId = chartId("metric", useId());
+  const grid = <CartesianGrid {...CHART_GRID} />;
   const xAxis = (
     <XAxis
       dataKey="bucket"
-      fontSize={11}
       tickLine={false}
       axisLine={false}
       tickMargin={10}
-      tick={AXIS_TICK}
-      tickFormatter={(value: string) => {
-        const monthly = value.length === 7;
-        return new Intl.DateTimeFormat(currentLocale(), {
-          month: "short",
-          ...(monthly ? { year: "numeric" } : { day: "numeric" }),
-        }).format(new Date(`${monthly ? `${value}-01` : value}T00:00:00`));
-      }}
+      tick={CHART_TICK}
+      tickFormatter={(value: string) => bucketLabel(value, "short")}
     />
   );
   const yAxis = (
     <YAxis
-      fontSize={11}
       tickLine={false}
       axisLine={false}
       tickMargin={8}
       width={56}
       allowDecimals={metric !== "prints"}
-      tick={AXIS_TICK}
+      tick={CHART_TICK}
       tickFormatter={(v) => formatValue(Number(v))}
     />
   );
   const tooltip = (cursor: ChartCursor) => (
     <Tooltip
-      content={<ChartTooltip valueLabel={localizedMetricLabel} formatValue={formatValue} />}
+      isAnimationActive={false}
+      content={
+        <ChartTooltip
+          valueLabel={localizedMetricLabel}
+          formatValue={formatValue}
+          bar={cursor === CHART_BAR_CURSOR}
+        />
+      }
       cursor={cursor}
     />
   );
@@ -431,50 +395,51 @@ function TimeSeriesCard({
         ) : (
           <ResponsiveContainer width="100%" height={280}>
             {chartType === "area" ? (
-              <AreaChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="metricFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={ACCENT} stopOpacity={0.3} />
-                    <stop offset="100%" stopColor={ACCENT} stopOpacity={0} />
-                  </linearGradient>
-                </defs>
+              <AreaChart data={data} margin={CHART_MARGIN}>
+                <ChartFill id={fillId} color={ACCENT} />
                 {grid}
                 {xAxis}
                 {yAxis}
-                {tooltip(CURSOR_LINE)}
+                {tooltip(CHART_LINE_CURSOR)}
                 <Area
                   isAnimationActive={false}
                   type="monotone"
                   dataKey="value"
                   stroke={ACCENT}
-                  strokeWidth={2}
-                  fill="url(#metricFill)"
-                  activeDot={{ r: 4, fill: "var(--card)", stroke: ACCENT, strokeWidth: 2 }}
+                  strokeWidth={CHART_STROKE_WIDTH}
+                  fill={`url(#${fillId})`}
+                  activeDot={activeDot(ACCENT)}
                 />
               </AreaChart>
             ) : chartType === "line" ? (
-              <LineChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+              <LineChart data={data} margin={CHART_MARGIN}>
                 {grid}
                 {xAxis}
                 {yAxis}
-                {tooltip(CURSOR_LINE)}
+                {tooltip(CHART_LINE_CURSOR)}
                 <Line
                   isAnimationActive={false}
                   type="monotone"
                   dataKey="value"
                   stroke={ACCENT}
-                  strokeWidth={2}
+                  strokeWidth={CHART_STROKE_WIDTH}
                   dot={false}
-                  activeDot={{ r: 4, fill: "var(--card)", stroke: ACCENT, strokeWidth: 2 }}
+                  activeDot={activeDot(ACCENT)}
                 />
               </LineChart>
             ) : (
-              <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+              <BarChart data={data} margin={CHART_MARGIN}>
                 {grid}
                 {xAxis}
                 {yAxis}
-                {tooltip(CURSOR_FILL)}
-                <Bar dataKey="value" fill={ACCENT} maxBarSize={28} isAnimationActive={false} />
+                {tooltip(CHART_BAR_CURSOR)}
+                <Bar
+                  dataKey="value"
+                  fill={ACCENT}
+                  radius={CHART_COLUMN_RADIUS}
+                  maxBarSize={CHART_COLUMN_MAX}
+                  isAnimationActive={false}
+                />
               </BarChart>
             )}
           </ResponsiveContainer>
@@ -491,9 +456,9 @@ function OutcomePanels({ stats, visible }: { stats: PrintStatisticsRead; visible
   const settled = decided + cancelled;
   const coverage = stats.data_coverage;
   const outcomes = [
-    { label: uiText("Completed"), count: completed, color: "bg-chart-blue" },
-    { label: uiText("Failed"), count: failed, color: "bg-chart-violet" },
-    { label: uiText("Cancelled"), count: cancelled, color: "bg-chart-cyan" },
+    { label: uiText("Completed"), count: completed, color: OUTCOME_STYLE.completed.swatch },
+    { label: uiText("Failed"), count: failed, color: OUTCOME_STYLE.failed.swatch },
+    { label: uiText("Cancelled"), count: cancelled, color: OUTCOME_STYLE.cancelled.swatch },
   ];
   const sources = [
     [uiText("Recorded print time"), coverage.recorded_time],
@@ -585,7 +550,7 @@ function OutcomePanels({ stats, visible }: { stats: PrintStatisticsRead; visible
                   </dd>
                   <dd aria-hidden="true" className="col-span-2 h-1.5 overflow-hidden bg-muted">
                     <span
-                      className="block h-full origin-left bg-chart-cyan rtl:origin-right"
+                      className="block h-full origin-left bg-chart-2 rtl:origin-right"
                       style={{ transform: `scaleX(${completed > 0 ? count / completed : 0})` }}
                     />
                   </dd>
@@ -828,10 +793,14 @@ export default function StatisticsPage() {
   useUiLocale();
   const { locale, t } = useI18n();
   const { user } = useAuth();
-  const [period, setPeriod] = useState<StatsPeriod>("30d");
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
+  const range = readStatsRange(params);
+  function setRange(next: StatsRange) {
+    const target = writeStatsRange(params, next);
+    router.replace(target.size ? `${pathname}?${target}` : pathname, { resetScroll: false });
+  }
   const [legacySection, setLegacySection] = useState<"overview" | "rankings" | "printer-history">(
     "overview",
   );
@@ -840,7 +809,9 @@ export default function StatisticsPage() {
   const [rankingsFallback, setRankingsFallback] = useState(false);
   const urlTab = params.get("tab");
   const section =
-    urlTab === "series" || ((urlTab === "insights" || urlTab === "dashboards") && user)
+    (urlTab === "costs" && user?.is_superuser) ||
+    urlTab === "series" ||
+    ((urlTab === "insights" || urlTab === "dashboards") && user)
       ? urlTab
       : legacySection;
   // The overview reads the analytics catalog and reports its own loading and errors.
@@ -849,7 +820,9 @@ export default function StatisticsPage() {
   function setSection(next: typeof section) {
     const target = new URLSearchParams(params);
     target.delete("dashboard");
-    if (next === "series" || next === "insights" || next === "dashboards") target.set("tab", next);
+    target.delete("view");
+    if (next === "costs" || next === "series" || next === "insights" || next === "dashboards")
+      target.set("tab", next);
     else {
       target.delete("tab");
       setLegacySection(next);
@@ -861,7 +834,7 @@ export default function StatisticsPage() {
     button?.focus({ preventScroll: true });
   }, []);
   const [visibleWidgets, setVisibleWidgets] = useState<Set<WidgetId>>(loadVisibleWidgets);
-  const { data, error, isLoading, isError, refetch } = usePrintStatistics(period);
+  const { data, error, isLoading, isError, refetch } = usePrintStatistics(range);
   const denied = error instanceof ApiError && [401, 403, 404].includes(error.status);
   const config = useVaultConfig({ enabled: !!user?.is_superuser, retry: false });
   const currency = config.isError ? null : (config.data?.currency ?? null);
@@ -886,8 +859,8 @@ export default function StatisticsPage() {
         )}
         actions={
           <div className="flex flex-wrap items-center gap-3">
-            {section !== "insights" && section !== "series" && (
-              <PeriodSelector period={period} onChange={setPeriod} />
+            {section !== "insights" && section !== "costs" && (
+              <StatsRangePicker range={range} onChange={setRange} />
             )}
             {showReports && (
               <DropdownMenu
@@ -943,7 +916,10 @@ export default function StatisticsPage() {
           ...(user ? [{ key: "insights" as const, label: uiText("Insights") }] : []),
           ...(user ? [{ key: "dashboards" as const, label: uiText("dashboards.tab") }] : []),
           ...(user?.is_superuser
-            ? [{ key: "printer-history" as const, label: uiText("Printer history") }]
+            ? [
+                { key: "printer-history" as const, label: uiText("Printer history") },
+                { key: "costs" as const, label: t("costs.tab") },
+              ]
             : []),
         ]}
         active={section}
@@ -957,12 +933,15 @@ export default function StatisticsPage() {
           onRetry={() => void config.refetch()}
         />
       )}
-      {section === "printer-history" && user?.is_superuser && (
-        <PrinterPrintHistory period={period} currency={currency} />
+      {section === "costs" && user?.is_superuser && !denied && (
+        <CostWorkspace key={user.id} currency={currency} />
       )}
-      {section === "series" && <StatisticsSeries stats={data} currency={currency} />}
+      {section === "printer-history" && user?.is_superuser && (
+        <PrinterPrintHistory range={range} currency={currency} />
+      )}
+      {section === "series" && <StatisticsSeries range={range} stats={data} currency={currency} />}
       {section === "insights" && <PrintInsights standalone />}
-      {section === "dashboards" && <StatisticsDashboards period={period} currency={currency} />}
+      {section === "dashboards" && <StatisticsDashboards range={range} currency={currency} />}
       {showReports && isLoading && (
         <div className="animate-panel-in py-16 text-center text-sm text-muted-foreground">
           {translateUiText(locale, "Loading statistics…")}
@@ -982,7 +961,7 @@ export default function StatisticsPage() {
       {(section === "overview" || section === "rankings") && (
         <div hidden={section !== "overview"}>
           <OverviewDashboard
-            period={period}
+            range={range}
             currency={currency}
             onFallbackChange={setOverviewFallback}
             fallback={
@@ -1001,7 +980,7 @@ export default function StatisticsPage() {
       )}
       {section === "rankings" && (
         <CatalogRankings
-          period={period}
+          range={range}
           currency={currency}
           onFallbackChange={setRankingsFallback}
           fallback={

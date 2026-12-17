@@ -1,7 +1,14 @@
-//! Stable corner grouping and exact indexed topology for isolated STL covers.
-use std::collections::{HashMap, hash_map::Entry};
+//! Topology of welded facets and already indexed analysis surfaces.
+pub mod indexed;
+pub mod measurement;
+#[cfg(feature = "python")]
+pub(crate) mod translated;
+pub(crate) use indexed::components;
+
+#[cfg(feature = "prototypes")]
 use std::slice;
 
+#[cfg(feature = "prototypes")]
 /// # Safety
 /// The caller owns disjoint buffers of the indicated lengths. Output indices
 /// preserve original corner order within each welded position.
@@ -36,10 +43,11 @@ pub unsafe extern "C" fn stl_group_corners(
     0
 }
 
-struct Edge {
-    first_face: u32,
-    forward: bool,
-    matched: bool,
+#[derive(Debug, PartialEq, Eq)]
+pub enum Topology {
+    NotWatertight,
+    InconsistentWinding,
+    Closed,
 }
 
 fn root(parent: &mut [i64], mut face: usize) -> usize {
@@ -51,6 +59,7 @@ fn root(parent: &mut [i64], mut face: usize) -> usize {
     face
 }
 
+#[cfg(feature = "prototypes")]
 /// # Safety
 /// Return 0 for open/nonmanifold, 1 for inconsistent winding, 2 for closed.
 /// For closed and consistently wound inputs, roots are the lowest input face
@@ -63,50 +72,10 @@ pub unsafe extern "C" fn stl_edge_roots(
 ) -> i32 {
     let faces = unsafe { slice::from_raw_parts(faces, count) };
     let roots = unsafe { slice::from_raw_parts_mut(roots, count) };
-    for (index, slot) in roots.iter_mut().enumerate() {
-        *slot = index as i64;
+    match components(faces, faces.len() * 3, roots) {
+        Ok(Topology::NotWatertight) => 0,
+        Ok(Topology::InconsistentWinding) => 1,
+        Ok(Topology::Closed) => 2,
+        Err(_) => -1,
     }
-    let mut edges = HashMap::<u64, Edge>::with_capacity(count + count / 2);
-    let mut unmatched = 0;
-    let mut winding = true;
-    for (index, &[a, b, c]) in faces.iter().enumerate() {
-        for (u, v) in [(a, b), (b, c), (c, a)] {
-            if u < 0 || v < 0 || u > u32::MAX as i64 || v > u32::MAX as i64 {
-                return -1;
-            }
-            let key = ((u.min(v) as u64) << 32) | v.max(u) as u64;
-            match edges.entry(key) {
-                Entry::Vacant(slot) => {
-                    slot.insert(Edge {
-                        first_face: index as u32,
-                        forward: u < v,
-                        matched: false,
-                    });
-                    unmatched += 1;
-                }
-                Entry::Occupied(mut slot) => {
-                    let edge = slot.get_mut();
-                    if edge.matched {
-                        return 0;
-                    }
-                    edge.matched = true;
-                    unmatched -= 1;
-                    winding &= u == v || edge.forward != (u < v);
-                    let left = root(roots, edge.first_face as usize);
-                    let right = root(roots, index);
-                    roots[left.max(right)] = left.min(right) as i64;
-                }
-            }
-        }
-    }
-    if unmatched != 0 {
-        return 0;
-    }
-    if !winding {
-        return 1;
-    }
-    for index in 0..count {
-        roots[index] = root(roots, index) as i64;
-    }
-    2
 }

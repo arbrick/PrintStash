@@ -7,15 +7,23 @@ from app.api.v1 import (
     analytics,
     artifact_cache,
     artifact_uploads,
+    attempt_receipts,
     auth,
     backup,
     config,
+    cost_lots,
+    cost_reports,
     documents,
+    energy,
+    energy_alerts,
+    energy_tariffs,
+    expense_catalog,
     external_libraries,
     filaments,
     files,
     fleet,
     health,
+    home,
     inbox,
     ingest,
     jobs,
@@ -28,6 +36,7 @@ from app.api.v1 import (
     outliner,
     pancake,
     pricing_templates,
+    printer_cameras,
     printer_config_files,
     printer_inspection,
     printer_profiles,
@@ -36,8 +45,10 @@ from app.api.v1 import (
     saved_views,
     setup,
     share,
+    shipments,
     slicer_profiles,
     source_archives,
+    spool_reservations,
     spoolman,
     statistics_dashboards,
     storage,
@@ -56,6 +67,7 @@ api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(health.router)
 api_router.include_router(analytics.router)
 api_router.include_router(statistics_dashboards.router)
+api_router.include_router(home.router)
 api_router.include_router(setup.router)
 api_router.include_router(storage.router)
 api_router.include_router(vault_migration.router)
@@ -86,6 +98,15 @@ api_router.include_router(pricing_templates.router)
 api_router.include_router(slicer_profiles.router)
 api_router.include_router(taxonomy.router)
 api_router.include_router(documents.router)
+api_router.include_router(printer_cameras.router)
+api_router.include_router(energy.router)
+api_router.include_router(energy_alerts.router)
+api_router.include_router(energy_tariffs.router)
+api_router.include_router(expense_catalog.router)
+api_router.include_router(shipments.router)
+api_router.include_router(cost_lots.router)
+api_router.include_router(cost_reports.router)
+api_router.include_router(attempt_receipts.router)
 api_router.include_router(printers.router)
 api_router.include_router(printer_config_files.router)
 api_router.include_router(printer_inspection.router)
@@ -100,5 +121,6 @@ api_router.include_router(fleet.router)
 api_router.include_router(notifications.router)
 api_router.include_router(spoolman.router)
 api_router.include_router(pancake.router)
+api_router.include_router(spool_reservations.router)
 api_router.include_router(share.router)
 api_router.include_router(share.admin_router)

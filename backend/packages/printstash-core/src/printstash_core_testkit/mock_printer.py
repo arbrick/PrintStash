@@ -53,11 +53,20 @@ class MockState:
         total_seconds: float,
         print_seconds: float,
         api_key: Optional[str] = None,
+        native_spoolman: bool = True,
+        moonraker_instance_id: str | None = None,
+        announce_history_start: bool = False,
+        uncertain_spoolman_use: bool = False,
     ) -> None:
         self.sim = PrintSim(
             total_mm=total_mm, total_seconds=total_seconds, print_seconds=print_seconds
         )
         self.api_key = api_key
+        self.native_spoolman = native_spoolman
+        self.moonraker_instance_id = moonraker_instance_id
+        self.announce_history_start = announce_history_start
+        self.uncertain_spoolman_use = uncertain_spoolman_use
+        self.spoolman_use_count = 0
 
         self.files: list[dict] = [
             {"path": "existing.gcode", "size": 42, "modified": time.time()}
@@ -246,6 +255,20 @@ class MockState:
             },
         )
 
+    def active_history_job(self) -> dict[str, Any] | None:
+        if (
+            not self.announce_history_start
+            or self._job_started_at is None
+            or not self.sim.is_active()
+        ):
+            return None
+        return {
+            "job_id": f"{self._job_id + 1:06X}",
+            "filename": self.sim.filename,
+            "start_time": self._job_started_at,
+            "status": "in_progress",
+        }
+
     def status(
         self, objects: Mapping[str, list[str] | None] | None = None
     ) -> dict[str, Any]:
@@ -339,15 +362,27 @@ async def serve_websocket(
     authenticated = state.api_key is None
 
     async def pusher(objects: dict[str, list[str] | None]) -> None:
+        announced: str | None = None
         while True:
             await asyncio.sleep(PUSH_INTERVAL_S)
             try:
+                status = state.status(objects)
+                job = state.active_history_job()
+                if job is not None and job["job_id"] != announced:
+                    announced = job["job_id"]
+                    await ws.send_json(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "notify_history_changed",
+                            "params": [{"action": "added", "job": job}],
+                        }
+                    )
                 await ws.send_text(
                     json.dumps(
                         {
                             "jsonrpc": "2.0",
                             "method": "notify_status_update",
-                            "params": [state.status(objects), time.time()],
+                            "params": [status, time.time()],
                         }
                     )
                 )
@@ -429,6 +464,10 @@ def create_app(
     print_seconds: float = 5.0,
     api_key: Optional[str] = None,
     profile: str = "generic",
+    native_spoolman: bool = True,
+    moonraker_instance_id: str | None = None,
+    announce_history_start: bool = False,
+    uncertain_spoolman_use: bool = False,
 ) -> tuple[FastAPI, MockState]:
     """Build the mock app and return it with its mutable state (for assertions)."""
     if profile == "snapmaker_u1":
@@ -448,6 +487,10 @@ def create_app(
         total_seconds=total_seconds,
         print_seconds=print_seconds,
         api_key=api_key,
+        native_spoolman=native_spoolman,
+        moonraker_instance_id=moonraker_instance_id,
+        announce_history_start=announce_history_start,
+        uncertain_spoolman_use=uncertain_spoolman_use,
     )
     app = FastAPI()
 
@@ -464,6 +507,9 @@ def create_app(
     def ok(result: Any) -> JSONResponse:
         return JSONResponse({"result": result})
 
+    def not_found() -> JSONResponse:
+        return JSONResponse({"error": {"code": 404}}, status_code=404)
+
     # -- Moonraker HTTP -----------------------------------------------------
 
     @app.get("/printer/info")
@@ -472,7 +518,28 @@ def create_app(
 
     @app.get("/server/info")
     async def server_info() -> JSONResponse:
-        return ok({"klippy_connected": True, "klippy_state": "ready"})
+        return ok(
+            {
+                "klippy_connected": True,
+                "klippy_state": "ready",
+                "components": ["database", "history", "spoolman"]
+                if state.native_spoolman
+                else ["database", "history"],
+                "failed_components": [],
+            }
+        )
+
+    @app.get("/server/database/item")
+    async def database_item(namespace: str, key: str) -> JSONResponse:
+        if (
+            namespace != "moonraker"
+            or key != "instance_id"
+            or state.moonraker_instance_id is None
+        ):
+            return not_found()
+        return ok(
+            {"namespace": namespace, "key": key, "value": state.moonraker_instance_id}
+        )
 
     @app.get("/server/config")
     async def server_config() -> JSONResponse:
@@ -619,10 +686,14 @@ def create_app(
 
     @app.get("/server/spoolman/spool_id")
     async def spoolman_spool_id() -> JSONResponse:
+        if not state.native_spoolman:
+            return not_found()
         return ok({"spool_id": state.active_spool_id})
 
     @app.post("/server/spoolman/spool_id")
     async def set_spoolman_spool_id(request: Request) -> JSONResponse:
+        if not state.native_spoolman:
+            return not_found()
         body = await request.json()
         spool_id = body.get("spool_id") if isinstance(body, dict) else None
         if spool_id is not None and (
@@ -634,15 +705,27 @@ def create_app(
         state.set_active_spool(spool_id)
         return ok({"spool_id": state.active_spool_id})
 
+    @app.get("/server/spoolman/status")
+    async def spoolman_status() -> JSONResponse:
+        if not state.native_spoolman:
+            return not_found()
+        return ok(
+            {
+                "spoolman_connected": True,
+                "spool_id": state.active_spool_id,
+                "pending_reports": [],
+            }
+        )
+
     @app.get("/server/history/list")
     async def history_list(
         limit: int = 50, order: str = "desc", since: float | None = None
     ) -> JSONResponse:
         # Moonraker lists newest first unless asked otherwise, and ``since``
         # keeps only runs that started after it.
-        jobs = [
-            job for job in state.history if since is None or job["start_time"] > since
-        ]
+        active = state.active_history_job()
+        history = state.history if active is None else [active, *state.history]
+        jobs = [job for job in history if since is None or job["start_time"] > since]
         if order == "asc":
             jobs.reverse()
         return ok({"count": len(jobs), "jobs": jobs[:limit]})
@@ -694,11 +777,15 @@ def create_app(
         used = float(body.get("use_weight", 0.0))
         spool["remaining_weight"] = round(spool["remaining_weight"] - used, 4)
         spool["used_weight"] = round(spool.get("used_weight", 0.0) + used, 4)
+        state.spoolman_use_count += 1
+        if state.uncertain_spoolman_use:
+            state.uncertain_spoolman_use = False
+            return JSONResponse({"message": "use receipt unavailable"}, status_code=503)
         return spool
 
     @spool_app.get("/api/v1/setting/active_spool")
     async def active_spool() -> dict:
-        # None => no native Moonraker hook is decrementing; write-back proceeds.
+        # Preserve the legacy fake response. Ownership comes from Moonraker.
         return {"value": None}
 
     app.mount("/spoolman", spool_app)
@@ -716,6 +803,10 @@ def main() -> None:
     parser.add_argument(
         "--profile", choices=["generic", "snapmaker_u1"], default="generic"
     )
+    parser.add_argument("--no-native-spoolman", action="store_true")
+    parser.add_argument("--moonraker-instance-id", default=None)
+    parser.add_argument("--announce-history-start", action="store_true")
+    parser.add_argument("--uncertain-spoolman-use", action="store_true")
     args = parser.parse_args()
     if args.profile == "snapmaker_u1":
         args.port = int(os.environ.get("MOCK_U1_PORT") or args.port)
@@ -729,8 +820,19 @@ def main() -> None:
         print_seconds=args.print_seconds,
         api_key=args.api_key,
         profile=args.profile,
+        native_spoolman=not args.no_native_spoolman,
+        moonraker_instance_id=args.moonraker_instance_id,
+        announce_history_start=args.announce_history_start,
+        uncertain_spoolman_use=args.uncertain_spoolman_use,
     )
-    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    uvicorn.run(
+        app,
+        host=args.host,
+        port=args.port,
+        # Report the OS-assigned port to test callers without an access log.
+        log_level="info" if args.port == 0 else "warning",
+        access_log=args.port != 0,
+    )
 
 
 if __name__ == "__main__":

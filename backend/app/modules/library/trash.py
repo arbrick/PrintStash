@@ -13,7 +13,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Iterable
 
-from sqlalchemy import func, update
+from sqlalchemy import Integer, any_, false, func, literal, or_, update
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.sql import ColumnElement
 from sqlmodel import Session, col, delete, select
 
 from app.core.config import settings
@@ -23,6 +25,7 @@ from app.db.models import (
     ArtifactDerivative,
     ArtifactMaterialRequirement,
     Collection,
+    CollectionPermission,
     CollectionTagLink,
     Document,
     ExternalLibrary,
@@ -32,6 +35,7 @@ from app.db.models import (
     FileTagLink,
     FileType,
     InboxItem,
+    InboxItemState,
     Metadata,
     Model,
     ModelProvenanceSource,
@@ -51,17 +55,28 @@ from app.db.models import (
     PrinterPermission,
     PrinterTool,
     PrintJob,
+    PrintJobSpool,
+    PrintJobState,
+    PrintSpoolRole,
     ShareLink,
+    SpoolReservationAttempt,
+    StockAttemptState,
+    StockReason,
     StorageObjectState,
     Tag,
     User,
     VaultAuditFinding,
     VaultAuditFindingState,
 )
+from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN
 from app.db.projections import content_changed
 from app.db.scopes import live, trashed
 from app.db.session import get_session_factory
+from app.db.transactions import begin_write
 from app.modules.library import collection_covers, part_options
+from app.modules.printing import production_attempts, spool_consumption
+from app.modules.printing.expenses import jobs as settlement_jobs
+from app.modules.printing.expenses import late_material
 from app.modules.storage.storage_backend.contracts import (
     CreationReceipt,
     StorageBackend,
@@ -94,7 +109,14 @@ _COLLECTION_IMAGE_RE = re.compile(
 
 
 class PurgeConflictError(UnsafeStorageDeleteError):
-    """The resource changed or was restored before its purge claim landed."""
+    """The resource cannot be purged in its current state."""
+
+
+class StockPurgeConflictError(PurgeConflictError):
+    """Removal would break the recovery path for an open stock commitment."""
+
+    def __init__(self) -> None:
+        super().__init__(StockReason.ACCOUNTING_PENDING.value)
 
 
 class SourceFileLifecycleError(ValueError):
@@ -106,6 +128,42 @@ def _require_managed_source(file_row: File) -> None:
         raise SourceFileLifecycleError("source_file_required")
     if file_row.is_external:
         raise SourceFileLifecycleError("linked_source_protected")
+
+
+def fence_revision_capture(session: Session, file_row: File) -> None:
+    """Lock a G-code Revision before the write that makes it unavailable.
+
+    Capture reads the File with KEY SHARE, which a non-key UPDATE such as a
+    soft delete does not block. On PostgreSQL a KEY SHARE read that then queues
+    behind a later FOR UPDATE on that row still returns the row as it was before
+    the update, so capture would pin the trashed Revision after the review below
+    walked its pending attempts. Taking FOR UPDATE before any write makes
+    capture wait and then read the trashed row. SQLite callers already hold the
+    writer reservation, so the lock is a no-op there.
+    """
+    if file_row.file_type != FileType.GCODE:
+        return
+    assert file_row.id is not None
+    session.exec(select(File.id).where(File.id == file_row.id).with_for_update())
+
+
+def review_unavailable_revision(session: Session, file_row: File) -> None:
+    if file_row.file_type != FileType.GCODE:
+        return
+    assert file_row.id is not None
+    # The caller has reserved the SQLite writer. On PostgreSQL the caller took
+    # the exclusive File lock (fence_revision_capture) before its write; this
+    # relock reads the Revision's hash and keeps capture out while attempts lock.
+    revision_sha256 = session.exec(
+        select(File.sha256).where(File.id == file_row.id).with_for_update()
+    ).one_or_none()
+    if revision_sha256 is not None:
+        late_material.revision_unavailable(
+            session,
+            file_row.id,
+            revision_sha256,
+            request=settlement_jobs.request,
+        )
 
 
 def soft_delete_source_file(
@@ -195,6 +253,157 @@ def _claim_purge(session: Session, resource) -> str:
     return token
 
 
+def _stock_safe_job_scope(
+    session: Session, scope: ColumnElement[bool], *, lock_unbound: bool = False
+) -> ColumnElement[bool]:
+    """Check bound jobs under the same row lock as dispatch and resolution."""
+    begin_write(session, immediate=True)
+    job_id = col(PrintJob.id)
+    target = col(PrintJob.spool_selection_target)
+    jobs = select(job_id).where(scope)
+    if not lock_unbound:
+        jobs = jobs.where(target.is_not(None))
+    locked = session.exec(jobs.order_by(job_id).with_for_update()).all()
+    checked = (
+        job_id == any_(literal(locked, ARRAY(Integer)))
+        if lock_unbound
+        else job_id.in_(locked)
+    )
+    if locked:
+        open_attempt = (
+            select(col(SpoolReservationAttempt.id))
+            .where(
+                SpoolReservationAttempt.job_id == job_id,
+                col(SpoolReservationAttempt.state).in_(
+                    (StockAttemptState.CLAIMED, StockAttemptState.COMMAND_PENDING)
+                ),
+            )
+            .exists()
+        )
+        planned_spool = (
+            select(col(PrintJobSpool.print_job_id))
+            .where(
+                PrintJobSpool.print_job_id == job_id,
+                PrintJobSpool.role == PrintSpoolRole.PLANNED,
+            )
+            .exists()
+        )
+        # Match the legacy execution states held by stock allocation. These
+        # jobs have only their plan and live execution links for recovery.
+        possibly_printing = (
+            col(PrintJob.state).in_(
+                (PrintJobState.STARTED, PrintJobState.PRINTING, PrintJobState.PAUSED)
+            )
+            | (col(PrintJob.error) == DISPATCH_OUTCOME_UNKNOWN)
+            | (
+                (col(PrintJob.state) == PrintJobState.UPLOADING)
+                & col(PrintJob.start_requested_at).is_not(None)
+            )
+        )
+        blocker = session.exec(
+            select(job_id)
+            .where(
+                checked,
+                target.is_not(None),
+                or_(open_attempt, planned_spool & possibly_printing),
+            )
+            .limit(1)
+        ).first()
+        if blocker is not None:
+            raise StockPurgeConflictError()
+    return checked if lock_unbound else scope & (target.is_(None) | checked)
+
+
+def _fence_postgres_purge(
+    session: Session,
+    *,
+    file_ids: list[int],
+    model_ids: list[int],
+    printer_ids: list[int],
+) -> ColumnElement[bool] | None:
+    if not (file_ids or model_ids or printer_ids) or (
+        session.get_bind().dialect.name != "postgresql"
+    ):
+        return None
+    owner_scopes: list[ColumnElement[bool]] = []
+    if file_ids:
+        owner_scopes.append(col(PrintJob.file_id).in_(file_ids))
+    if printer_ids:
+        owner_scopes.append(col(PrintJob.printer_id).in_(printer_ids))
+        # Match printer -> job order in dispatch and observation.
+        session.exec(
+            select(col(Printer.id))
+            .where(col(Printer.id).in_(printer_ids))
+            .order_by(col(Printer.id))
+            .with_for_update(key_share=True)
+        ).all()
+    scope = or_(*owner_scopes) if owner_scopes else None
+    checked = (
+        _stock_safe_job_scope(session, scope, lock_unbound=True)
+        if scope is not None
+        else false()
+    )
+    # Observers take job locks before the File's KEY SHARE. Admissions take
+    # owner FK locks before the browse trigger, so fence those owners before
+    # claiming a purge token or issuing any trigger-taking DML. Do this for
+    # the whole batch because the trigger lock lasts until commit.
+    for owner, ids in ((File, file_ids), (Model, model_ids), (Printer, printer_ids)):
+        if ids:
+            owner_id = col(owner.id)
+            # A revision editor can already hold Model while it waits for
+            # File. A mixed purge can similarly race an admission holding a
+            # printer FK. Once File locks are held, yield on a contended
+            # secondary owner instead of taking the opposing wait.
+            found = session.exec(
+                select(owner_id)
+                .where(owner_id.in_(ids))
+                .order_by(owner_id)
+                .with_for_update(skip_locked=bool(file_ids) and owner is not File)
+            ).all()
+            if len(found) != len(set(ids)):
+                raise PurgeConflictError("storage_cleanup_blocked")
+
+    # Each READ COMMITTED statement sees admissions that finished during the
+    # fence. A late job could already be locked by an observer waiting for
+    # the File, so leave it attached and exit without taking another job lock.
+    if scope is not None:
+        target = col(PrintJob.spool_selection_target)
+        late = session.exec(
+            select(col(PrintJob.id), target)
+            .where(scope, ~checked)
+            .order_by(target.is_(None))
+            .limit(1)
+        ).first()
+        if late is not None:
+            if late[1] is not None:
+                raise StockPurgeConflictError()
+            raise PurgeConflictError("storage_cleanup_blocked")
+    if (
+        model_ids
+        and session.exec(
+            select(col(File.id))
+            .where(col(File.model_id).in_(model_ids), col(File.id).not_in(file_ids))
+            .limit(1)
+        ).first()
+        is not None
+    ):
+        # A newly attached File has no storage preflight for this transaction.
+        raise PurgeConflictError("storage_cleanup_blocked")
+    return checked
+
+
+def guard_print_history_removal(session: Session, resource: PrintJob | Printer) -> None:
+    """Protect the raw admin delete and job-hide entry points."""
+    if isinstance(resource, Printer):
+        begin_write(session, immediate=True)
+        assert resource.id is not None
+        production_attempts.lock_printer(session, resource.id)
+        scope = col(PrintJob.printer_id) == resource.id
+    else:
+        scope = col(PrintJob.id) == resource.id
+    _stock_safe_job_scope(session, scope)
+
+
 def _verify_destructive_access(backend: StorageBackend, keys: list[str]) -> None:
     """Keep provider probe failures inside the destructive-operation contract."""
     try:
@@ -233,6 +442,13 @@ class _LegacyPurgeDeletion:
 
 
 PurgeDeletion = PreparedOwnedDeletion | _VerifiedPurgeDeletion | _LegacyPurgeDeletion
+
+
+@dataclass(frozen=True)
+class PreparedPurge:
+    deletions: list[PurgeDeletion]
+    job_scope: ColumnElement[bool] | None
+    files: tuple[File, ...]
 
 
 def _prepare_primary_artifact(
@@ -298,8 +514,8 @@ def prepare_purge_deletions(
     ],
     *,
     confirm_storage_risk: bool = False,
-) -> list[PurgeDeletion]:
-    """Preflight a complete purge batch before domain claims or locator locks."""
+) -> PreparedPurge:
+    """Verify storage and fence all owners before the batch begins writing."""
     backend = get_backend()
     resources = list(resources)
     files: dict[int, File] = {}
@@ -455,11 +671,25 @@ def prepare_purge_deletions(
         )
         if value is not None:
             prepared.append(value)
-    return prepared
+    owners = _fence_postgres_purge(
+        session,
+        file_ids=list(files),
+        model_ids=[
+            item.id
+            for item in resources
+            if isinstance(item, Model) and item.id is not None
+        ],
+        printer_ids=[
+            item.id
+            for item in resources
+            if isinstance(item, Printer) and item.id is not None
+        ],
+    )
+    return PreparedPurge(prepared, owners, tuple(files.values()))
 
 
 def enqueue_purge_deletions(
-    session: Session, prepared: list[PurgeDeletion]
+    session: Session, prepared: PreparedPurge
 ) -> tuple[int, ...]:
     """Flush all logical removal before attaching sorted SQL-only retirement."""
     session.flush()
@@ -471,7 +701,7 @@ def enqueue_purge_deletions(
         return value.receipt.backend, value.receipt.namespace, value.receipt.key
 
     intent_ids: set[int] = set()
-    for value in sorted(prepared, key=key):
+    for value in sorted(prepared.deletions, key=key):
         if isinstance(value, _LegacyPurgeDeletion):
             intent = record_legacy_blocked_intent(
                 session,
@@ -657,7 +887,7 @@ def hard_delete_multipart(
     aggregate: MultipartModel,
     *,
     confirm_storage_risk: bool = False,
-    prepared_deletions: list[PurgeDeletion] | None = None,
+    prepared_deletions: PreparedPurge | None = None,
 ) -> tuple[int, ...]:
     """Purge only the grouping and its owned cover; guides detach via their FK."""
     if aggregate.deleted_at is None:
@@ -699,7 +929,8 @@ def hard_delete_file(
     ownership_preflighted: bool = False,
     purge_claimed_by_parent: bool = False,
     confirm_storage_risk: bool = False,
-    prepared_deletions: list[PurgeDeletion] | None = None,
+    prepared_deletions: PreparedPurge | list[PurgeDeletion] | None = None,
+    _checked_job_scope: ColumnElement[bool] | None = None,
 ) -> None:
     """Permanently remove one Artifact and every vault-owned dependent.
 
@@ -715,14 +946,18 @@ def hard_delete_file(
             confirmed=confirm_storage_risk,
         )
     own_deletions = prepared_deletions is None
-    deletions = (
-        prepare_purge_deletions(
+    if prepared_deletions is None:
+        deletions = prepare_purge_deletions(
             session, [file_row], confirm_storage_risk=confirm_storage_risk
         )
-        if own_deletions
-        else prepared_deletions
-    )
-    assert deletions is not None
+    elif isinstance(prepared_deletions, list):
+        # A caller can own the storage preflight and outbox independently.
+        checked = _fence_postgres_purge(
+            session, file_ids=[file_row.id], model_ids=[], printer_ids=[]
+        )
+        deletions = PreparedPurge(prepared_deletions, checked, (file_row,))
+    else:
+        deletions = prepared_deletions
     _require_destructive_maintenance_safe(session)
     if not purge_claimed_by_parent:
         _claim_purge(session, file_row)
@@ -759,6 +994,15 @@ def hard_delete_file(
             replacement.is_recommended = True
             session.add(replacement)
 
+    file_jobs = col(PrintJob.file_id) == file_id
+    checked = (
+        _checked_job_scope if _checked_job_scope is not None else deletions.job_scope
+    )
+    job_scope = (
+        _stock_safe_job_scope(session, file_jobs)
+        if checked is None
+        else file_jobs & checked
+    )
     # Every table with a NOT NULL foreign key to this row, or the delete is refused.
     # `foreign_keys=ON` is a production pragma and these are all `RESTRICT`, so a
     # child left behind is a failed purge rather than a dangling id — and the two
@@ -766,7 +1010,12 @@ def hard_delete_file(
     session.exec(delete(PrinterFile).where(col(PrinterFile.file_id) == file_id))
     part_options.remove_file_from_groups(session, file_id)
     session.exec(delete(FileTagLink).where(col(FileTagLink.file_id) == file_id))
-    session.exec(delete(PrintJob).where(col(PrintJob.file_id) == file_id))
+    session.exec(delete(PrintJob).where(job_scope))
+    # The PostgreSQL preflight fenced observation before any destructive DML.
+    review_unavailable_revision(session, file_row)
+    # The job FK clears receipt references in this write. Remove only
+    # unclosed observations after deletion, including any that raced it.
+    spool_consumption.discard_orphaned_starts(session)
     session.exec(delete(Metadata).where(col(Metadata.file_id) == file_id))
     session.exec(delete(PrintBatch).where(col(PrintBatch.file_id) == file_id))
     session.exec(
@@ -795,18 +1044,30 @@ def hard_delete_printer(session: Session, printer: Printer) -> None:
     if printer.id is None or printer.deleted_at is None:
         raise PurgeConflictError("storage_cleanup_blocked")
     _require_destructive_maintenance_safe(session)
+    printer_jobs = col(PrintJob.printer_id) == printer.id
+    checked = _fence_postgres_purge(
+        session, file_ids=[], model_ids=[], printer_ids=[printer.id]
+    )
     claimed = session.execute(
         update(Printer)
-        .where(Printer.id == printer.id, Printer.deleted_at == printer.deleted_at)
+        .where(
+            col(Printer.id) == printer.id, col(Printer.deleted_at) == printer.deleted_at
+        )
         .values(deleted_at=printer.deleted_at)
         .execution_options(synchronize_session=False)
-        .returning(Printer.id)
+        .returning(col(Printer.id))
     ).scalar_one_or_none()
     if claimed is None:
         raise PurgeConflictError("storage_cleanup_blocked")
+    job_scope = (
+        _stock_safe_job_scope(session, printer_jobs)
+        if checked is None
+        else printer_jobs & checked
+    )
+    spool_consumption.discard_starts(session, job_scope)
     session.exec(
         update(PrintJob)
-        .where(PrintJob.printer_id == printer.id)
+        .where(job_scope)
         .values(
             printer_id=None,
             printer_name=func.coalesce(PrintJob.printer_name, printer.name),
@@ -814,7 +1075,7 @@ def hard_delete_printer(session: Session, printer: Printer) -> None:
     )
     session.exec(
         update(NotificationDelivery)
-        .where(NotificationDelivery.printer_id == printer.id)
+        .where(col(NotificationDelivery.printer_id) == printer.id)
         .values(printer_id=None)
     )
     for child in (
@@ -825,7 +1086,7 @@ def hard_delete_printer(session: Session, printer: Printer) -> None:
         PrinterMaintenanceLog,
         PrinterFile,
     ):
-        session.exec(delete(child).where(child.printer_id == printer.id))
+        session.exec(delete(child).where(col(child.printer_id) == printer.id))
     session.delete(printer)
 
 
@@ -842,7 +1103,7 @@ def hard_delete_document(
     *,
     ownership_preflighted: bool = False,
     confirm_storage_risk: bool = False,
-    prepared_deletions: list[PurgeDeletion] | None = None,
+    prepared_deletions: PreparedPurge | None = None,
 ) -> None:
     """Permanently remove a Document row and every vault-owned blob."""
     if document.id is None:
@@ -874,23 +1135,233 @@ def restore_document(session: Session, document: Document) -> None:
     restore_resource(session, document, commit=False)
 
 
+# A Pending Import in one of these states never writes to its target again.
+# Retry of a failed or completed one checks its target afresh and finds none.
+_FINISHED_IMPORT_STATES = (
+    InboxItemState.COMPLETED,
+    InboxItemState.FAILED,
+    InboxItemState.DISMISSED,
+)
+
+
+def collection_purge_blocker(
+    session: Session, collection_id: int, *, purging: Iterable[int] = ()
+) -> str | None:
+    """Why the Collection cannot be purged, or None when nothing live needs it.
+
+    Every foreign key to ``collections.id`` is either cleared by
+    ``hard_delete_collection`` or named here. A child collection blocks unless
+    it is in *purging*, the set the caller removes first. Live models,
+    multipart sets and documents block rather than lose their place, as do an
+    import still writing into the collection and an External Library that
+    files into it.
+    """
+    purging = set(purging)
+    children = session.exec(
+        select(Collection.id).where(col(Collection.parent_id) == collection_id)
+    ).all()
+    if any(child not in purging for child in children):
+        return "collection_has_children"
+    if (
+        session.exec(
+            select(Model.id).where(Model.collection_id == collection_id, live(Model))
+        ).first()
+        is not None
+        or session.exec(
+            select(MultipartModel.id).where(
+                MultipartModel.collection_id == collection_id, live(MultipartModel)
+            )
+        ).first()
+        is not None
+    ):
+        return "collection_has_models"
+    if (
+        session.exec(
+            select(Document.id).where(
+                Document.collection_id == collection_id, live(Document)
+            )
+        ).first()
+        is not None
+    ):
+        return "collection_has_documents"
+    if (
+        session.exec(
+            select(InboxItem.id).where(
+                InboxItem.target_collection_id == collection_id,
+                col(InboxItem.state).not_in(_FINISHED_IMPORT_STATES),
+            )
+        ).first()
+        is not None
+    ):
+        return "collection_has_active_imports"
+    if (
+        session.exec(
+            select(ExternalLibrary.id).where(
+                ExternalLibrary.target_collection_id == collection_id
+            )
+        ).first()
+        is not None
+    ):
+        return "collection_used_by_external_library"
+    return None
+
+
+def _release_collection_references(session: Session, collection_id: int) -> None:
+    """Detach the rows that may outlive the Collection, as recursive trash does.
+
+    A trashed Model, multipart set or document restored later lands at the
+    library root. Finished imports keep their history without a destination.
+    Grants and tag links mean nothing once the Collection is gone.
+    """
+    for table in (Model, MultipartModel, Document):
+        session.execute(
+            update(table)
+            .where(table.collection_id == collection_id, trashed(table))
+            .values(collection_id=None)
+            .execution_options(synchronize_session="fetch")
+        )
+    session.execute(
+        update(InboxItem)
+        .where(
+            col(InboxItem.target_collection_id) == collection_id,
+            col(InboxItem.state).in_(_FINISHED_IMPORT_STATES),
+        )
+        .values(target_collection_id=None)
+        .execution_options(synchronize_session="fetch")
+    )
+    session.exec(
+        delete(CollectionPermission).where(
+            col(CollectionPermission.collection_id) == collection_id
+        )
+    )
+    session.exec(
+        delete(CollectionTagLink).where(
+            col(CollectionTagLink.collection_id) == collection_id
+        )
+    )
+
+
+def trashed_collection_subtree(
+    session: Session, collection: Collection
+) -> list[Collection]:
+    """*collection* and its descendants, deepest first, so children go first."""
+    rows = session.exec(
+        select(Collection).where(
+            (col(Collection.id) == collection.id)
+            | col(Collection.path).startswith(collection.path + "/", autoescape=True)
+        )
+    ).all()
+    return sorted(rows, key=lambda row: row.path.count("/"), reverse=True)
+
+
+def restore_collection(session: Session, collection: Collection) -> list[int]:
+    """Bring back *collection* and what its own deletion trashed with it.
+
+    A recursive delete stamps every descendant it trashes with the root's
+    ``deleted_at``; descendants trashed earlier stay in the Trash on their
+    own. Restoring under a trashed parent would hide the collection again,
+    and next to a live sibling of the same name would show two of one name.
+    Both are refused before any row changes. Leaves the commit to the caller.
+    """
+    if collection.deleted_at is None:
+        raise PurgeConflictError("collection_not_in_trash")
+    if collection.parent_id is not None:
+        parent = session.get(Collection, collection.parent_id)
+        if parent is None or parent.deleted_at is not None:
+            raise PurgeConflictError("collection_parent_in_trash")
+    if _live_sibling_named(session, collection):
+        raise PurgeConflictError("collection_already_exists")
+    restored = [
+        row
+        for row in trashed_collection_subtree(session, collection)
+        if row.deleted_at == collection.deleted_at
+    ]
+    for row in restored:
+        restore_resource(session, row, commit=False)
+    return sorted(int(row.id) for row in restored if row.id is not None)
+
+
+def _live_sibling_named(session: Session, collection: Collection) -> bool:
+    folded = collection.name.casefold()
+    siblings = session.exec(
+        select(Collection.name).where(
+            Collection.parent_id == collection.parent_id,
+            Collection.id != collection.id,
+            live(Collection),
+        )
+    )
+    return any(name.casefold() == folded for name in siblings)
+
+
+@guarded_destructive_operation
+def hard_delete_collection_tree(
+    session: Session, collection: Collection, *, confirm_storage_risk: bool = False
+) -> tuple[list[int], tuple[int, ...]]:
+    """Purge a trashed Collection with its trashed descendants, deepest first.
+
+    A live descendant is ``collection_has_children``. Each collection must
+    pass ``collection_purge_blocker`` before any is removed, so a refusal
+    leaves the whole tree in the Trash. Returns the purged ids and the storage
+    intents to finish after the caller commits.
+    """
+    if collection.deleted_at is None:
+        raise PurgeConflictError("collection_not_in_trash")
+    tree = trashed_collection_subtree(session, collection)
+    if any(row.deleted_at is None for row in tree):
+        raise PurgeConflictError("collection_has_children")
+    ids = [int(row.id) for row in tree if row.id is not None]
+    for row in tree:
+        assert row.id is not None
+        blocker = collection_purge_blocker(session, row.id, purging=ids)
+        if blocker is not None:
+            raise PurgeConflictError(blocker)
+    _require_storage_risk(
+        operation="purge_collection",
+        storage_backed=any(_collection_has_images(row) for row in tree),
+        confirmed=confirm_storage_risk,
+    )
+    prepared = prepare_purge_deletions(
+        session, tree, confirm_storage_risk=confirm_storage_risk
+    )
+    for row in tree:
+        hard_delete_collection(
+            session,
+            row,
+            confirm_storage_risk=confirm_storage_risk,
+            prepared_deletions=prepared,
+        )
+    return ids, enqueue_purge_deletions(session, prepared)
+
+
+def _collection_has_images(collection: Collection) -> bool:
+    return bool(
+        _COLLECTION_IMAGE_RE.search(collection.readme or "")
+        or collection_covers.image_filename(collection)
+    )
+
+
 @guarded_destructive_operation
 def hard_delete_collection(
     session: Session,
     collection: Collection,
     *,
     confirm_storage_risk: bool = False,
-    prepared_deletions: list[PurgeDeletion] | None = None,
+    prepared_deletions: PreparedPurge | None = None,
 ) -> None:
-    """Permanently remove a Collection and its explicitly referenced images."""
+    """Permanently remove a Collection and its explicitly referenced images.
+
+    Raises ``PurgeConflictError`` naming what still needs the Collection
+    (``collection_purge_blocker``) before anything changes, never a foreign
+    key failure.
+    """
     if collection.id is None:
         return
+    blocker = collection_purge_blocker(session, collection.id)
+    if blocker is not None:
+        raise PurgeConflictError(blocker)
     _require_storage_risk(
         operation="purge_collection",
-        storage_backed=bool(
-            _COLLECTION_IMAGE_RE.search(collection.readme or "")
-            or collection_covers.image_filename(collection)
-        ),
+        storage_backed=_collection_has_images(collection),
         confirmed=confirm_storage_risk,
     )
     own_deletions = prepared_deletions is None
@@ -904,11 +1375,7 @@ def hard_delete_collection(
     assert deletions is not None
     _require_destructive_maintenance_safe(session)
     _claim_purge(session, collection)
-    session.exec(
-        delete(CollectionTagLink).where(
-            col(CollectionTagLink.collection_id) == collection.id
-        )
-    )
+    _release_collection_references(session, collection.id)
     session.delete(collection)
     content_changed(session, "collection", [collection.id])
 
@@ -923,7 +1390,7 @@ def hard_delete_model(
     *,
     ownership_preflighted: bool = False,
     confirm_storage_risk: bool = False,
-    prepared_deletions: list[PurgeDeletion] | None = None,
+    prepared_deletions: PreparedPurge | None = None,
 ) -> tuple[int, ...]:
     """Permanently remove a model, related DB rows, and stored blobs."""
     if model.id is None:
@@ -959,6 +1426,17 @@ def hard_delete_model(
     _require_destructive_maintenance_safe(session)
 
     _claim_purge(session, model)
+    job_scope = deletions.job_scope
+    if job_scope is None:
+        job_scope = _stock_safe_job_scope(
+            session,
+            col(PrintJob.file_id).in_(
+                select(col(File.id)).where(File.model_id == model.id)
+            ),
+        )
+    else:
+        # Use the same File set that was storage-preflighted and locked.
+        file_rows = [file for file in deletions.files if file.model_id == model.id]
     model.thumbnail_file_id = None
     model.thumbnail_path = None
     session.add(model)
@@ -972,6 +1450,7 @@ def hard_delete_model(
             purge_claimed_by_parent=True,
             confirm_storage_risk=confirm_storage_risk,
             prepared_deletions=deletions,
+            _checked_job_scope=job_scope,
         )
     for document in documents:
         hard_delete_document(
@@ -1194,6 +1673,10 @@ def gc_soft_deleted(
                 Collection.deleted_at < cutoff,  # type: ignore[operator]
             )
         ).all()
+        # Children first: a parent purges only once nothing points at it.
+        expired_collections = sorted(
+            expired_collections, key=lambda row: row.path.count("/"), reverse=True
+        )
         for collection in expired_collections:
             try:
                 hard_delete_collection(
@@ -1203,18 +1686,33 @@ def gc_soft_deleted(
                 )
                 session.commit()
                 purged["rows"] += 1
-            except UnsafeStorageDeleteError:
+            except UnsafeStorageDeleteError as exc:
                 session.rollback()
                 resources_blocked += 1
                 logger.warning(
                     "gc skipped blocked collection",
-                    extra={"collection_id": collection.id},
+                    extra={"collection_id": collection.id, "reason": str(exc)},
                 )
         for printer in session.exec(
-            select(Printer).where(trashed(Printer), Printer.deleted_at < cutoff)
+            select(Printer)
+            .where(trashed(Printer), col(Printer.deleted_at) < cutoff)
+            .order_by(col(Printer.id))
         ).all():
-            hard_delete_printer(session, printer)
-            purged["rows"] += 1
+            # Each independent printer needs its FK fence before this
+            # transaction takes the browse lock. Committing here releases
+            # the previous printer's browse lock before the next fence.
+            try:
+                hard_delete_printer(session, printer)
+                session.commit()
+            except PurgeConflictError:
+                session.rollback()
+                resources_blocked += 1
+                logger.warning(
+                    "gc skipped blocked printer",
+                    extra={"printer_id": printer.id},
+                )
+            else:
+                purged["rows"] += 1
         for model in (Tag, User):
             result = session.exec(
                 delete(model).where(

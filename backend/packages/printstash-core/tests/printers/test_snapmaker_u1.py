@@ -330,5 +330,6 @@ class TestUnmappedStart:
     def test_the_u1_returns_an_accepted_receipt(self) -> None:
         assert self._start({"result": "ok"}, "snapmaker_u1") == {"result": "ok"}
 
-    def test_generic_moonraker_is_unchanged(self) -> None:
-        assert self._start(self.BUSY, "generic") == self.BUSY
+    def test_generic_moonraker_reports_an_unknown_outcome(self) -> None:
+        with pytest.raises(MoonrakerError, match="dispatch_outcome_unknown"):
+            self._start(self.BUSY, "generic")

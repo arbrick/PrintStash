@@ -330,6 +330,17 @@ def _multipart_statement(session: Session, user: User, filters: ModelFilters, vi
                 _fold(session, col(MultipartModel.description)).like(
                     pattern, escape="\\"
                 ),
+                col(MultipartModel.id).in_(
+                    select(col(MultipartModelTagLink.multipart_model_id))
+                    .join(Tag, col(Tag.id) == col(MultipartModelTagLink.tag_id))
+                    .where(
+                        live(Tag),
+                        or_(
+                            _fold(session, col(Tag.name)).like(pattern, escape="\\"),
+                            _fold(session, col(Tag.slug)).like(pattern, escape="\\"),
+                        ),
+                    )
+                ),
             )
         )
     member_filters = filters.model_copy(
@@ -552,20 +563,29 @@ def thumbnail_items(
         raise OperationError("collection_permission_denied", kind=ErrorKind.FORBIDDEN)
     set_committed_value(user, "is_superuser", actor.is_superuser)
     ids = list(dict.fromkeys(model_ids))
-    rows = session.scalars(
-        select(Model)
-        .options(lazyload(Model.tags))
-        .execution_options(populate_existing=True)
-        .where(
-            col(Model.id).in_(ids),
-            col(Model.id).in_(accessible_live_model_ids_stmt(session, user)),
+    requested = col(Model.id).in_(ids)
+    # Only the columns the cover references read, straight from this
+    # transaction; an identity-map Model could carry stale cover columns.
+    rows = session.execute(
+        select(
+            col(Model.id),
+            Model.cover_filename,
+            col(Model.thumbnail_file_id),
+            col(Model.thumbnail_path),
+        ).where(
+            requested,
+            # Bounding the access scope to the requested Models keeps SQLite
+            # from evaluating it across the whole catalog first.
+            col(Model.id).in_(
+                accessible_live_model_ids_stmt(session, user).where(requested)
+            ),
             _live_folder_scope(Model, _visible_collections(session, user), user),
         )
     ).all()
     models = {model.id: model for model in rows}
     from .previews import summaries as preview_summaries
 
-    previews = preview_summaries(session, list(rows))
+    previews = preview_summaries(session, rows)
     _, bounding_boxes = mesh_facts(session, list(models))
     items = [
         BrowseThumbnail(

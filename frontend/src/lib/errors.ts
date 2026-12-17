@@ -123,6 +123,7 @@ const ERROR_MESSAGES = {
   pricing_template_name_exists: "A pricing template with that name already exists.",
   artifact_costing_unsupported: "Production costing is available for STL and G-code files.",
   edit_conflict: "This record changed before your changes were saved.",
+  spool_selection_target_changed: "spoolman.selection.required",
 
   // Auth
   invalid_api_key_or_token: "Authentication failed. Sign in again.",
@@ -151,6 +152,17 @@ const ERROR_MESSAGES = {
   // Printers
   printer_not_found: "This printer no longer exists.",
   printer_offline: "The printer is offline.",
+  dispatch_outcome_unknown: "Print outcome unknown. Check the printer before resolving this job.",
+  dispatch_interrupted_before_start: "The transfer expired before printing started. Try again.",
+  feed_assignment_required: "Assign a feed for each filament.",
+  feed_assignment_incomplete: "Assign a feed for each filament.",
+  feed_slot_empty: "An assigned feed is empty.",
+  feed_spool_mapping_conflict: "fleet.reservations.feedSpoolConflict",
+  feed_material_changed: "An assigned feed has a different material.",
+  feed_color_changed: "An assigned feed has a different color.",
+  feed_unit_missing: "An assigned AMS unit is missing.",
+  feed_state_unknown: "Current feed information is unavailable.",
+  feed_mapping_unsupported: "Feed assignment is unavailable for this printer or AMS.",
   printer_not_ready: "The printer is not ready. Check its live status.",
   printer_slot_mismatch:
     "A mapped toolhead is empty or holds a different material. Check the loaded filament and the mapping.",
@@ -305,6 +317,24 @@ const ERROR_MESSAGES = {
   // Taxonomy
   collection_not_found: "Collection not found.",
   collection_not_empty: "Cannot delete: collection still has models assigned.",
+  collection_already_exists:
+    "A collection with that name is already in this folder. Choose another name or destination.",
+  collection_name_in_trash:
+    "A collection in the Trash still holds that name in this folder. Restore or permanently delete it in Settings → Trash, or choose another name or destination.",
+  collection_has_children: "This collection still has subfolders. Move or delete them first.",
+  collection_has_models:
+    "This collection still contains models or multipart sets. Move or delete them first.",
+  collection_has_documents: "This collection still contains documents. Move or delete them first.",
+  collection_has_active_imports:
+    "A Pending Import still targets this collection. Finish, retarget or dismiss it first.",
+  collection_used_by_external_library:
+    "An External Library still files into this collection. Change its destination first.",
+  collection_parent_in_trash:
+    "This collection's parent folder is in the Trash. Restore the parent first.",
+  collection_not_in_trash: "This collection is not in the Trash.",
+  collection_path_conflict:
+    "A subfolder of this collection would clash with another collection at the destination. Choose another name or destination.",
+  collection_busy: "Another change to this folder is in progress. Try again.",
   tag_not_found: "Tag not found.",
   // Setup
   already_configured: "This vault has already been set up.",
@@ -343,6 +373,8 @@ const ERROR_MESSAGES = {
   derivative_group_disabled: "Derivative processing is disabled by the administrator.",
   canonical_3mf_unavailable:
     "This PrintStash server was built without the compact 3MF writer. Download the original instead.",
+  conversion_acknowledgement_required:
+    "The conversion report must be reviewed again before opening or downloading this project.",
   project_conversion_unavailable:
     "This PrintStash server was built without the slicer project converter. Download the original instead.",
   backup_retry_cancelled: "The retry was cancelled before it published a copy.",

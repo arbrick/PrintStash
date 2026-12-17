@@ -46,7 +46,7 @@ Rows are cumulative. Revisit the relevant routes if the scope grows.
 | --- | --- |
 | Any production code change, including ownership and failure handling | [implementation-principles](.agents/skills/implementation-principles/SKILL.md), with [codebase-design](.agents/skills/codebase-design/SKILL.md) |
 | Module placement, dependency boundaries, or a shared package | [codebase-architecture](.agents/skills/codebase-architecture/SKILL.md) |
-| Backend, configuration, database, Jobs, or printer providers | [backend-engineering](.agents/skills/backend-engineering/SKILL.md) and its matching references |
+| Backend, configuration, packaging, database, Jobs, or printer providers | [backend-engineering](.agents/skills/backend-engineering/SKILL.md) and its matching references |
 | React, UI, routing, or motion | [frontend-engineering](.agents/skills/frontend-engineering/SKILL.md), plus [ui-capture](.agents/skills/ui-capture/SKILL.md) for visual and motion checks |
 | UI design, visual feedback, or accessibility review | [printstash-design](.agents/skills/printstash-design/SKILL.md) |
 | API, events, or server-backed reads and writes | [frontend-backend-integration](.agents/skills/frontend-backend-integration/SKILL.md) |
@@ -109,6 +109,15 @@ an explicit user request. Before running browser tests, follow the
 
 ## Task completion
 
+Track each task's container IDs, Compose project, services, PIDs and ports
+on every host. Keep automatic restart off for temporary services. As soon
+as they are no longer needed, including on failure or cancellation, stop
+the services and their child processes and remove the task's containers,
+including stopped containers and orphans. Verify that the resources are
+gone and their ports are free. Report any leftovers. Preserve pre-existing
+services, shared resources and data volumes. Leave a task service running
+only when the user explicitly requests it.
+
 For every task that changes repository files, do not stop or declare the task
 complete until all changes belonging to that task are committed with the
 repository's configured identity, pushed to the remote, included in a pull
@@ -162,4 +171,4 @@ available. Explicitly allowlist maintained public docs in `.gitignore`.
 5. Keep cloud seams clean: StorageBackend, SessionFactory and JobEngine retain explicit contracts; event publication is separate from WebSocket delivery. Background work is intent in the application database, found by a Work Source and executed through `JobEngine`; a nudge is a latency hint, never the record of the work. Only `app/runtime/engine/` imports DBOS. Shared business in printstash-core has no framework, ORM, engine or external-service hard dependencies.
 7. Background work goes through a Job Definition (`<module>/jobs.py`, see `.agents/skills/backend-engineering/references/background-work.md`). No `BackgroundTasks`, `asyncio.create_task` or `to_thread` loops for work in production code, and a request never runs enrichment inline: a new derived output is a Derivative kind (`backend/app/modules/derivatives/kinds.py`). Bump a recipe version when a producer's output changes.
 8. Make invalid states unrepresentable: closed sets are enums (TEXT + CHECK in the database, never a native enum), always-present fields are required, exclusive cases are distinct types, and an impossible or invalid situation raises instead of falling back to a sentinel or default. See `.agents/skills/implementation-principles/references/code-principles.md`.
-6. Frontend UI follows `DESIGN.md`. The zero-counts are load-bearing: no `transition-all`, no `ease-in`, no raw durations/cubic-beziers, no arbitrary `[var(--…)]` colors. Nothing animates over 300ms; route navigation never animates.
+6. Frontend UI follows `DESIGN.md`. The zero-counts are load-bearing: no `transition-all`, no `ease-in`, no raw durations/cubic-beziers, no arbitrary `[var(--…)]` colors. Nothing animates over 300ms; route navigation never animates. Charts and electricity figures come from their shared owners (`frontend/src/lib/chart-style.ts`, `frontend/src/components/ui/chart.tsx`, `frontend/src/lib/electricity.ts`), so Statistics, cost reports and the printer read alike: change the owner, not one screen.

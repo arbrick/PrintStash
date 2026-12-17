@@ -1,4 +1,7 @@
 "use client";
+
+import { StartupSetting } from "@/features/workshop-home/startup-setting";
+import { CameraGrantField } from "@/features/printers/cameras";
 import {
   SETTINGS_SECTION_LABELS,
   settingsSection,
@@ -86,6 +89,7 @@ import { BackupRunHistory } from "@/components/backup-run-history";
 import { CollectionPicker } from "@/components/collection-picker";
 import {
   Bell,
+  Box,
   Boxes,
   Check,
   CircleArrowUp,
@@ -99,6 +103,7 @@ import {
   HardDrive,
   HeartPulse,
   Activity,
+  PlugZap,
   Info,
   Images,
   Copy,
@@ -119,6 +124,7 @@ import {
   ClipboardCheck,
   Slice,
 } from "lucide-react";
+import { MultipartSet } from "@/components/ui/multipart-set";
 import { Printer3D } from "@/components/ui/printer-3d";
 import { FilamentSpool } from "@/components/ui/filament-spool";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
@@ -153,6 +159,7 @@ import { ProviderConnectionsPanel } from "@/components/provider-connections-pane
 import { NotificationsPanel } from "@/components/notifications-panel";
 import { SpoolmanConnectCard } from "@/components/spoolman-connect-card";
 import { PancakeConnectCard } from "@/components/pancake-connect-card";
+import { SpoolmanConsumptionReview } from "@/components/spoolman-consumption-review";
 import { McpConnectionCard } from "@/components/mcp-connection-card";
 import { OidcSettingsCard } from "@/components/oidc-settings-card";
 import { AiSearchSettings } from "@/components/ai-search-settings";
@@ -176,6 +183,7 @@ import type {
   UnownedS3BackupCandidate,
 } from "@/lib/api";
 import type { ApiKeyAccess, ApiKeyOptions, StorageConnection } from "@/types";
+import { EnergyConnectionsPanel } from "@/features/printers/energy";
 import { useAuth } from "@/lib/auth-context";
 import { usePrinters, useVaultStats, useVaultConfig } from "@/lib/queries";
 import {
@@ -193,7 +201,8 @@ import {
   writeCardMetrics,
 } from "@/lib/card-metrics";
 import { toast } from "@/lib/toast";
-import { localeDefinitions, SUPPORTED_LOCALES, useI18n, type MessageKey } from "@/lib/i18n";
+import { useI18n, type MessageKey } from "@/lib/i18n";
+import { LocaleToggle } from "@/components/locale-toggle";
 import "./settings-panel.css";
 import {
   SettingsCard,
@@ -261,6 +270,7 @@ const SETTINGS_SECTIONS: {
   { id: "libraries", labelKey: SETTINGS_SECTION_LABELS["libraries"], icon: FolderSync },
   { id: "notifications", labelKey: SETTINGS_SECTION_LABELS["notifications"], icon: Bell },
   { id: "sso", labelKey: SETTINGS_SECTION_LABELS["sso"], icon: ShieldCheck },
+  { id: "energy", labelKey: SETTINGS_SECTION_LABELS.energy, icon: PlugZap },
   { id: "spoolman", labelKey: SETTINGS_SECTION_LABELS["spoolman"], icon: FilamentSpool },
   { id: "pancake", labelKey: SETTINGS_SECTION_LABELS["pancake"], icon: Slice },
   { id: "design", labelKey: SETTINGS_SECTION_LABELS["design"], icon: Palette },
@@ -275,7 +285,7 @@ const SETTINGS_GROUPS: { labelKey: MessageKey; ids: SettingsSection[] }[] = [
     ids: ["overview", "access", "storage", "backup", "remote-storage", "maintenance"],
   },
   { labelKey: "Library", ids: ["imports", "libraries", "previews", "ai-search", "pricing"] },
-  { labelKey: "Integrations", ids: ["spoolman", "pancake", "notifications", "sso"] },
+  { labelKey: "Integrations", ids: ["energy", "spoolman", "pancake", "notifications", "sso"] },
   { labelKey: "This browser", ids: ["design", "gpu"] },
   { labelKey: "System", ids: ["work", "about"] },
 ];
@@ -294,6 +304,7 @@ const SETTINGS_SUBTITLES = {
   libraries: "settings.subtitle.libraries",
   notifications: "settings.subtitle.notifications",
   sso: "settings.subtitle.sso",
+  energy: "energy.settingsHint",
   spoolman: "settings.subtitle.spoolman",
   pancake: "settings.subtitle.pancake",
   design: "settings.subtitle.design",
@@ -537,6 +548,57 @@ function useDeadlineReached(deadline: string | null): boolean {
   return deadline !== null && reachedDeadline === deadline;
 }
 
+/** The GC plan's name for a Trash row's resource kind. */
+function gcResourceKind(row: TrashRow): string {
+  switch (row.kind) {
+    case "model":
+      return "model";
+    case "multipart":
+      return "multipart_model";
+    case "collection":
+      return "collection";
+  }
+}
+
+/** What a Trash row says under its name: kind, size or contents, and expiry. */
+function trashRowMeta(row: TrashRow): string[] {
+  switch (row.kind) {
+    case "model":
+      return [uiText("counts.files", { count: row.file_count }), formatBytes(row.size_bytes)];
+    case "multipart":
+      return [
+        uiText("multipart.trashLabel"),
+        uiText("multipart.partsCount", { count: row.part_count }),
+      ];
+    case "collection":
+      return [
+        uiText("trash.collectionLabel"),
+        row.parent_path
+          ? uiText("trash.collectionIn", { value1: row.parent_path })
+          : uiText("trash.collectionAtRoot"),
+        ...(row.descendant_count > 0
+          ? [
+              uiText("trash.subfolderCount", {
+                value1: String(row.descendant_count),
+                count: row.descendant_count,
+              }),
+            ]
+          : []),
+      ];
+  }
+}
+
+function trashRowSelectLabel(row: TrashRow): string {
+  switch (row.kind) {
+    case "model":
+      return uiText("Select deleted model {value1}", { value1: row.name });
+    case "multipart":
+      return uiText("multipart.selectTrashed", { value1: row.name });
+    case "collection":
+      return uiText("trash.selectCollection", { value1: row.name });
+  }
+}
+
 function gcCandidateName(kind: string, id: number): string {
   switch (kind) {
     case "model":
@@ -586,7 +648,7 @@ export function SettingsPanel() {
   useUiLocale();
   const { user } = useAuth();
   const [addingSamples, setAddingSamples] = useState(false);
-  const { locale, setLocale, t } = useI18n();
+  const { locale, t } = useI18n();
   const themeMode = useThemeMode();
   const [storageTab, setStorageTab] = useState<"location" | "usage" | "cache">("location");
   const [migrationOpen, setMigrationOpen] = useState(false);
@@ -614,8 +676,9 @@ export function SettingsPanel() {
     ...settingsComputeOptions(),
     enabled: !!user?.is_superuser && activeSection === "gpu",
   });
-  const healthRead = useQuery({ ...settingsHealthOptions(), enabled: !!user?.is_superuser });
-  const releaseRead = useQuery({ ...settingsReleaseOptions(), enabled: !!user?.is_superuser });
+  const showHealth = !!user?.is_superuser && !trashPage;
+  const healthRead = useQuery({ ...settingsHealthOptions(), enabled: showHealth });
+  const releaseRead = useQuery({ ...settingsReleaseOptions(), enabled: showHealth });
   const health =
     user?.is_superuser && !(healthRead.isError && accessDenied(healthRead.error))
       ? (healthRead.data ?? null)
@@ -627,7 +690,7 @@ export function SettingsPanel() {
   const releaseChecking = releaseRead.isFetching;
   // Vault totals refresh automatically when models change (model writes
   // invalidate queryKeys.vaultStats), so no manual refetch on this screen.
-  const stats = useVaultStats().data ?? null;
+  const stats = useVaultStats(activeSection === "overview").data ?? null;
   const [exporting, setExporting] = useState<"json" | "csv" | null>(null);
   const [archiveBusy, setArchiveBusy] = useState<"export" | "import" | null>(null);
   const apiKeysQuery = useQuery({
@@ -988,7 +1051,7 @@ export function SettingsPanel() {
   }, []);
   const visibleSettingsSections = SETTINGS_SECTIONS.filter(
     (section) =>
-      !["sso", "maintenance", "work", "ai-search", "pricing"].includes(section.id) ||
+      !["sso", "maintenance", "work", "ai-search", "pricing", "energy"].includes(section.id) ||
       user?.is_superuser,
   );
 
@@ -997,7 +1060,7 @@ export function SettingsPanel() {
       const section = visibleSettingsSections.find((item) => item.id === id);
       return section ? [{ id: section.id, label: t(section.labelKey), icon: section.icon }] : [];
     });
-    return sections.length ? [{ label: uiText(group.labelKey), sections }] : [];
+    return sections.length ? [{ id: group.labelKey, label: uiText(group.labelKey), sections }] : [];
   });
 
   function changeSection(section: SettingsSection) {
@@ -1921,7 +1984,13 @@ export function SettingsPanel() {
       await trashCommand.run({ kind: "restore", target, session });
       if (accountCurrent(session))
         toast.success(
-          uiText(target.kind === "multipart" ? "multipart.restored" : "Model restored."),
+          uiText(
+            target.kind === "multipart"
+              ? "multipart.restored"
+              : target.kind === "collection"
+                ? "trash.collectionRestored"
+                : "Model restored.",
+          ),
         );
     } catch (error) {
       if (accountCurrent(session)) toast.error(error);
@@ -2313,8 +2382,7 @@ export function SettingsPanel() {
                     const row = trashItems.find(
                       (item) =>
                         item.id === candidate.resource_id &&
-                        (item.kind === "multipart" ? "multipart_model" : "model") ===
-                          candidate.resource_kind,
+                        gcResourceKind(item) === candidate.resource_kind,
                     );
                     return (
                       <li
@@ -2590,7 +2658,7 @@ export function SettingsPanel() {
           ) : trashItems.length === 0 ? (
             <SettingsEmptyRow className="px-5">
               <strong className="font-medium text-foreground">{uiText("Trash is empty.")}</strong>{" "}
-              {uiText("Deleted models wait here until the retention window ends.")}
+              {uiText("trash.emptyHelp")}
             </SettingsEmptyRow>
           ) : (
             trashItems.map((item) => (
@@ -2602,31 +2670,25 @@ export function SettingsPanel() {
                   checked={trashSelection.has(trashRowKey(item))}
                   onChange={() => toggleTrashItem(trashRowKey(item))}
                   disabled={trashBusy !== null}
-                  ariaLabel={uiText(
-                    item.kind === "multipart"
-                      ? "multipart.selectTrashed"
-                      : "Select deleted model {value1}",
-                    {
-                      value1: String(item.name),
-                    },
-                  )}
+                  ariaLabel={trashRowSelectLabel(item)}
                 />
                 <div
                   aria-hidden
                   className="flex size-12 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground"
                 >
-                  <Boxes className="h-5 w-5" />
+                  {item.kind === "collection" ? (
+                    <Folder className="h-5 w-5" />
+                  ) : item.kind === "multipart" ? (
+                    <MultipartSet className="h-5 w-5" />
+                  ) : (
+                    <Box className="h-5 w-5" />
+                  )}
                 </div>
                 <div className="min-w-0">
                   <p className="settings-list-title break-words">{item.name}</p>
                   <p className="settings-list-meta">
                     {[
-                      item.kind === "multipart"
-                        ? uiText("multipart.trashLabel")
-                        : uiText("counts.files", { count: item.file_count }),
-                      item.kind === "multipart"
-                        ? uiText("multipart.partsCount", { count: item.part_count })
-                        : formatBytes(item.size_bytes),
+                      ...trashRowMeta(item),
                       item.expires_at
                         ? uiText("Deleted {value1} · Expires {value2}", {
                             value1: String(formatDate(item.deleted_at)),
@@ -2710,7 +2772,9 @@ export function SettingsPanel() {
               ? uiText(
                   purgeTarget?.kind === "multipart"
                     ? "multipart.purgeHelp"
-                    : "This will delete the model and all its files immediately. This cannot be undone.",
+                    : purgeTarget?.kind === "collection"
+                      ? "trash.collectionPurgeHelp"
+                      : "This will delete the model and all its files immediately. This cannot be undone.",
                 )
               : t("storage.catalogOnly")
           }
@@ -2736,9 +2800,11 @@ export function SettingsPanel() {
           description={
             (trashOperations?.physical_delete.allowed ?? trashStorageTier === "verified")
               ? uiText(
-                  selectedTrash.some((row) => row.kind === "multipart")
-                    ? "multipart.purgeMixedHelp"
-                    : "This will delete the selected models and all their files immediately. This cannot be undone.",
+                  selectedTrash.some((row) => row.kind === "collection")
+                    ? "trash.purgeSelectedHelp"
+                    : selectedTrash.some((row) => row.kind === "multipart")
+                      ? "multipart.purgeMixedHelp"
+                      : "This will delete the selected models and all their files immediately. This cannot be undone.",
                 )
               : t("storage.catalogOnly")
           }
@@ -3005,14 +3071,14 @@ export function SettingsPanel() {
                 </div>
               )}
 
-            {activeSection !== "trash" && user?.is_superuser && healthRead.isError && (
+            {showHealth && healthRead.isError && (
               <ErrorState
                 message={uiText("settings.healthLoadFailed")}
                 retryLabel={uiText("Retry health check")}
                 onRetry={() => void healthRead.refetch()}
               />
             )}
-            {activeSection !== "trash" && user?.is_superuser && releaseRead.isError && (
+            {showHealth && releaseRead.isError && (
               <ErrorState
                 message={uiText("settings.releaseLoadFailed")}
                 retryLabel={uiText("Retry update check")}
@@ -3171,7 +3237,7 @@ export function SettingsPanel() {
                                       })
                                     : remoteConfigData.automatic_backups_enabled
                                       ? t("Unavailable")
-                                      : t("Disabled")}
+                                      : t("Off")}
                             </dd>
                           </div>
                           <div>
@@ -4093,6 +4159,13 @@ export function SettingsPanel() {
                           {uiText("Save")}
                         </button>
                       </div>
+                      {printerAccessUserId && accessPrinterId && (
+                        <CameraGrantField
+                          key={`${accessPrinterId}:${printerAccessUserId}`}
+                          printer={Number(accessPrinterId)}
+                          user={Number(printerAccessUserId)}
+                        />
+                      )}
                       <dl className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
                         {[
                           {
@@ -5563,8 +5636,11 @@ export function SettingsPanel() {
 
             {activeSection === "sso" && user?.is_superuser && <OidcSettingsCard />}
 
+            {activeSection === "energy" && user?.is_superuser && <EnergyConnectionsPanel />}
+
             {activeSection === "spoolman" && (
               <div className="space-y-6">
+                <SpoolmanConsumptionReview />
                 <SpoolmanConnectCard
                   canEdit={!!user?.is_superuser}
                   actionHost={spoolmanActionHost}
@@ -5598,19 +5674,12 @@ export function SettingsPanel() {
                     </div>
                     <div className="settings-preference-row border-t border-border">
                       <span>{t("locale.label")}</span>
-                      <SettingsSegmented
-                        label={t("locale.label")}
-                        value={locale}
-                        options={SUPPORTED_LOCALES.map((option) => ({
-                          value: option,
-                          label: localeDefinitions[option].name,
-                        }))}
-                        onChange={setLocale}
-                      />
+                      <LocaleToggle variant="field" />
                     </div>
                   </div>
                 </SettingsCard>
 
+                <StartupSetting />
                 <SettingsCard
                   title={uiText("Printers and prints")}
                   description={uiText(

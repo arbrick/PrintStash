@@ -1,0 +1,159 @@
+import { currentLocale, translate, uiText, type Locale, type MessageKey } from "@/lib/locale";
+import { formatNumber } from "@/lib/format";
+import type { MaterialSlotRead, SpoolRead } from "@/types";
+
+const knownColors: ReadonlyMap<string, MessageKey> = new Map([
+  ["#FF0000", "Red"],
+  ["#0000FF", "Blue"],
+  ["#008000", "Green"],
+  ["#FFFFFF", "White"],
+  ["#000000", "Black"],
+  ["#FFFF00", "Yellow"],
+  ["#FFA500", "Orange"],
+  ["#800080", "Purple"],
+  ["#808080", "Gray"],
+  ["#FFC0CB", "Pink"],
+  ["#A52A2A", "Brown"],
+  ["#00FFFF", "Cyan"],
+  ["#FF00FF", "Magenta"],
+]);
+
+/** The colour picker's starting value when a material has no colour yet. */
+export const DEFAULT_FILAMENT_HEX = "#808080";
+
+/** Use names only for exact, known swatches. Other RGB colors keep their measured hex. */
+export function spoolDisplayColor(
+  raw: string | null,
+  locale: Locale = currentLocale(),
+): { hex: string; label: string } | null {
+  if (!raw) return null;
+  const value = raw.trim();
+  if (!/^#?[\da-f]{6}$/i.test(value)) return null;
+  const hex = `#${value.replace(/^#/, "").toUpperCase()}`;
+  const name = knownColors.get(hex);
+  return { hex, label: name ? translate(locale, name) : hex };
+}
+
+export function spoolWeight(grams: number | null): string {
+  if (grams === null) return uiText("Unknown");
+  if (grams === 0) return uiText("materials.exhausted");
+  const precision = 0.001;
+  if (grams > 0 && grams < precision) {
+    return uiText("materials.belowWeight", {
+      weight: uiText("materials.grams", { weight: formatNumber(precision) }),
+    });
+  }
+  const weight = formatNumber(
+    grams,
+    Math.abs(grams) < precision ? { maximumSignificantDigits: 3 } : { maximumFractionDigits: 3 },
+  );
+  const withUnit = uiText("materials.grams", { weight });
+  return grams < 0 ? uiText("materials.negativeStock", { weight: withUnit }) : withUnit;
+}
+
+export function spoolIdentityLabel(id: number, name: string | null): string {
+  const label = name?.trim();
+  return label ? `#${id} · ${label}` : `#${id}`;
+}
+
+/** FilaMan's number for an occupied QIDI Box slot. Its inventory is unverified. */
+export function filamanSpoolReference(
+  slot: Pick<MaterialSlotRead, "source" | "state" | "external_spool_id" | "stale">,
+): string | null {
+  if (slot.source !== "qidi_box" || slot.stale || slot.state !== "loaded") return null;
+  if (slot.external_spool_id == null) return null;
+  return uiText("materials.filamanSpoolReference", { number: slot.external_spool_id });
+}
+
+export function spoolLocationLabel(spool: Pick<SpoolRead, "location">): string {
+  const location = spool.location?.trim();
+  return location
+    ? uiText("materials.spoolmanLocation", { location })
+    : uiText("materials.unknownSpoolmanLocation");
+}
+
+function fold(text: string, locale: Locale): string {
+  return text.toLocaleLowerCase(locale).normalize("NFKD").replace(/\p{M}/gu, "");
+}
+
+type SpoolSearchRow = {
+  text: string;
+  numbers: readonly string[];
+  colorHex: string | null;
+};
+
+export function buildSpoolSearchIndex(
+  rows: readonly SpoolRead[],
+  locale: Locale = currentLocale(),
+): ReadonlyMap<number, SpoolSearchRow> {
+  return new Map(
+    rows.map((spool) => {
+      const color = spoolDisplayColor(spool.color_hex, locale);
+      const description = fold(
+        [spool.name, spool.filament_name, spool.material, spool.vendor_name, spool.location]
+          .filter(Boolean)
+          .join(" "),
+        locale,
+      );
+      return [
+        spool.id,
+        {
+          text: color
+            ? `${description} ${fold(`${color.hex} ${color.label}`, locale)}`
+            : description,
+          numbers: description.match(/\d+/g) ?? [],
+          colorHex: color?.hex.toLowerCase() ?? null,
+        },
+      ];
+    }),
+  );
+}
+
+export function spoolMatcher(
+  index: ReadonlyMap<number, SpoolSearchRow>,
+  input: string,
+  locale: Locale = currentLocale(),
+): (id: number) => boolean {
+  const terms = fold(input, locale)
+    .trim()
+    .split(/[\s·]+/u)
+    .filter(Boolean);
+  return (id) => {
+    const row = index.get(id);
+    if (!row) return false;
+    return terms.every((term) => {
+      const digits = term.startsWith("#") ? term.slice(1) : term;
+      if (/^\d+$/.test(digits)) {
+        const numericId = Number(digits);
+        const isId = String(numericId) === digits && index.has(numericId);
+        const isHex = row.colorHex === `#${digits}`;
+        // A prefixed ID wins over an RGB code. Bare numbers can also be grades or shelf labels.
+        if (term.startsWith("#")) return isId ? id === numericId : isHex;
+        return (isId && id === numericId) || isHex || row.numbers.includes(digits);
+      }
+      return row.text.includes(term);
+    });
+  };
+}
+
+/** At or below this share of its net filament a spool reads as running low. */
+export const LOW_SPOOL_PERCENT = 15;
+
+/**
+ * Spoolman keeps `remaining = initial − used`, so the two together give the
+ * net filament the spool started with. Without both facts the share is unknown.
+ */
+export function spoolFillPercent(
+  spool: Pick<SpoolRead, "remaining_weight" | "used_weight">,
+): number | null {
+  const remaining = spool.remaining_weight;
+  const used = spool.used_weight;
+  if (remaining === null || used === null) return null;
+  if (remaining <= 0) return 0;
+  const initial = remaining + Math.max(used, 0);
+  return Math.min(100, (remaining / initial) * 100);
+}
+
+export function isLowSpool(percent: number): boolean {
+  return percent <= LOW_SPOOL_PERCENT;
+}

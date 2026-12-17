@@ -1,13 +1,15 @@
 import { useId, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Check, ChevronDown, GripVertical, MoreHorizontal, Pencil, RefreshCw } from "lucide-react";
 
+import { CostDashboardEditor } from "@/components/statistics/cost-dashboard-panel";
 import { DashboardPanelBody } from "@/components/statistics/dashboard-panel-body";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
-import type { DashboardPanel, ListOrder, PanelWidth } from "@/lib/api/dashboards";
+import type { AnalyticsPanel, DashboardPanel, ListOrder, PanelWidth } from "@/lib/api/dashboards";
 import { CATALOG_METRICS, CATALOG_SPECS } from "@/lib/catalog-panels";
 import {
+  costDashboardText,
   groupingLabel,
   groupingOf,
   groupingsFor,
@@ -347,7 +349,7 @@ function EditingHeader({
   choices,
   onChange,
 }: {
-  panel: DashboardPanel;
+  panel: AnalyticsPanel;
   choices: ScopeChoices;
   onChange: (panel: DashboardPanel) => void;
 }) {
@@ -443,9 +445,15 @@ function EditingHeader({
 
 /** What the panel is narrowed to, for the header while it is not being edited. */
 function scopeSummary(panel: DashboardPanel, choices: ScopeChoices) {
+  if (panel.kind === "cost_report")
+    return costDashboardText("costDashboards.range", {
+      days: panel.days,
+      currency: panel.currency,
+    });
+  // A panel over every printer says nothing; only a narrowed one names its scope.
   const printer = printerOf(panel);
   const parts = [
-    printer === undefined ? null : printerName(choices.printers, printer),
+    printer === undefined || printer === null ? null : printerName(choices.printers, printer),
     panel.collection_id === null
       ? null
       : (choices.collections.find((choice) => choice.id === panel.collection_id)?.name ??
@@ -495,32 +503,50 @@ export function DashboardPanelCard({
   const titleId = useId();
   const title = panelTitle(panel);
   const summary = scopeSummary(panel, choices);
+  const costPanel = panel.kind === "cost_report";
+  const canEdit = !costPanel || choices.admin;
+  const isEditing = editing && canEdit;
   return (
     <Card
       role="region"
       aria-labelledby={titleId}
       className={cn(
-        "flex min-w-0 flex-col overflow-hidden",
-        editing && "border-primary ring-2 ring-ring/20",
+        "group/panel flex h-full min-w-0 flex-col overflow-hidden",
+        isEditing && "border-primary ring-2 ring-ring/20",
         dragging && "opacity-50",
       )}
     >
       <div className="flex min-h-10 flex-wrap items-center gap-x-2 gap-y-1 border-b bg-muted/30 py-1.5 pr-2 pl-4">
         <h2
           id={titleId}
-          className={editing ? "sr-only" : "min-w-0 flex-1 truncate text-sm font-semibold"}
+          className={
+            isEditing && !costPanel ? "sr-only" : "min-w-0 flex-1 truncate text-sm font-semibold"
+          }
         >
           {title}
         </h2>
-        {editing ? (
+        {isEditing && !costPanel ? (
           <EditingHeader panel={panel} choices={choices} onChange={onChange} />
         ) : (
           summary && <span className="text-xs text-muted-foreground">{summary}</span>
         )}
-        <div className={cn("flex items-center gap-0.5", !editing && "ml-1")}>
-          {editing ? (
-            <Button type="button" size="xs" className="h-7" onClick={onDone}>
-              {uiText("Done")}
+        <div
+          className={cn(
+            "flex items-center gap-0.5",
+            // The tools wait out of sight until the panel is pointed at or focused.
+            !isEditing &&
+              "ml-1 opacity-0 transition-opacity duration-press group-hover/panel:opacity-100 group-focus-within/panel:opacity-100 has-[[aria-expanded=true]]:opacity-100 pointer-coarse:opacity-100",
+          )}
+        >
+          {isEditing ? (
+            <Button
+              type="button"
+              size="xs"
+              variant={costPanel ? "outline" : "default"}
+              className="h-7"
+              onClick={onDone}
+            >
+              {uiText(costPanel ? "Cancel" : "Done")}
             </Button>
           ) : (
             <>
@@ -535,16 +561,18 @@ export function DashboardPanelCard({
               >
                 <GripVertical aria-hidden className="size-4" />
               </button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="size-7"
-                aria-label={uiText("dashboards.editPanel", { title })}
-                onClick={onEdit}
-              >
-                <Pencil aria-hidden className="size-3.5" />
-              </Button>
+              {canEdit && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-7"
+                  aria-label={uiText("dashboards.editPanel", { title })}
+                  onClick={onEdit}
+                >
+                  <Pencil aria-hidden className="size-3.5" />
+                </Button>
+              )}
             </>
           )}
           <PanelMenu
@@ -559,8 +587,24 @@ export function DashboardPanelCard({
           />
         </div>
       </div>
-      <div className="px-4 py-3">
-        <DashboardPanelBody panel={panel} windows={windows} currency={currency} />
+      <div
+        className={cn(
+          "flex flex-1 flex-col",
+          // The summary strip runs to the panel's edges; its figures carry the padding.
+          panel.kind === "summary" && !isEditing ? "p-0" : "p-4",
+        )}
+      >
+        {isEditing && costPanel ? (
+          <CostDashboardEditor
+            panel={panel}
+            onSave={(next) => {
+              onChange(next);
+              onDone();
+            }}
+          />
+        ) : (
+          <DashboardPanelBody panel={panel} windows={windows} currency={currency} />
+        )}
       </div>
     </Card>
   );

@@ -23,6 +23,19 @@ POST_V2_IGNORED_FIELDS = {
     }
 }
 
+# Columns added after the released v6 contract that no library listing reads.
+# v6's UPDATE triggers compare an explicit column list, so these never advance
+# the browse revision. Feed holds and spool selection provenance belong to
+# fleet and printing. The command timestamps record dispatch evidence.
+POST_V6_TELEMETRY_FIELDS = {
+    "print_jobs": {
+        "hold_reason",
+        "spool_selection_target",
+        "start_confirmed_at",
+        "start_requested_at",
+    }
+}
+
 
 # Columns added after the frozen v6 contract. A job's toolhead mapping is chosen
 # once, when the job is queued or sent, and no library listing reads it.
@@ -75,7 +88,9 @@ class TestPrintingAndIdentityColumns:
             column.name for column in SQLModel.metadata.tables[table].columns
         } - POST_V6_IGNORED_FIELDS.get(table, set())
         watched = set(library_browse_v6.WATCHED_FIELDS[table])
-        telemetry = set(library_browse_v6.TELEMETRY_FIELDS[table])
+        telemetry = set(
+            library_browse_v6.TELEMETRY_FIELDS[table]
+        ) | POST_V6_TELEMETRY_FIELDS.get(table, set())
 
         assert not watched & telemetry
         assert columns == watched | telemetry, (

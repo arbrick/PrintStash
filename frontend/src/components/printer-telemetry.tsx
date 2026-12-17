@@ -11,16 +11,7 @@ import { formatDuration, formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import type { PrinterSnapshot } from "@/types";
 
-export function PrinterProgress({ value }: { value: number }) {
-  return (
-    <div aria-hidden="true" className="h-1.5 overflow-hidden bg-muted">
-      <div
-        className="h-full origin-left bg-chart-blue transition-transform duration-fast ease-out motion-reduce:transition-none"
-        style={{ transform: `scaleX(${Math.max(0, Math.min(100, value)) / 100})` }}
-      />
-    </div>
-  );
-}
+import { PrinterProgress } from "@/components/printer-progress";
 
 const degrees = (value: number) => `${formatNumber(value, { maximumFractionDigits: 1 })} °C`;
 
@@ -51,14 +42,14 @@ export function HeaterChart({
       label: uiText("Hotend"),
       readings: snapshot.extruder,
       samples: history.extruder,
-      stroke: "text-chart-cyan",
+      stroke: "text-chart-2",
     },
     {
       id: "heater_bed" as const,
       label: uiText("Bed"),
       readings: snapshot.heater_bed,
       samples: history.heater_bed,
-      stroke: "text-chart-violet",
+      stroke: "text-chart-3",
     },
   ].map((entry) => {
     const segments = heaterSegments(
@@ -232,7 +223,7 @@ export function PartCoolingFan({
         className={`grid place-items-center rounded-full border border-border bg-card ${smallRotor ? "size-6" : "size-10"}`}
       >
         <Fan
-          className={`transition-transform duration-fast ease-out motion-reduce:transition-none ${smallRotor ? "size-4" : "size-7"} ${percent !== null && percent > 0 ? "text-chart-cyan" : "text-muted-foreground"}`}
+          className={`transition-transform duration-fast ease-out motion-reduce:transition-none ${smallRotor ? "size-4" : "size-7"} ${percent !== null && percent > 0 ? "text-chart-2" : "text-muted-foreground"}`}
           style={{ transform: `rotate(${percent === null ? 0 : percent * 2.7}deg)` }}
         />
       </div>

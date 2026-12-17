@@ -47,6 +47,13 @@ from printstash_core.printers.moonraker import (
     MoonrakerClient,
     MoonrakerError,
     MoonrakerFactory,
+    _default_websocket_connector,  # pyright: ignore[reportPrivateUsage]
+)
+from printstash_core.printers.moonraker_spoolman import (
+    SpoolmanComponentAbsent,
+    SpoolmanNativeStatus,
+    SpoolmanUnavailable,
+    SpoolmanUnavailableReason,
 )
 from printstash_core.printers.registry import ProviderError
 
@@ -536,6 +543,10 @@ class TestSpoolmanMaterialSlots:
             pytest.param(None, id="absent"),
             pytest.param(True, id="boolean"),
             pytest.param("not-a-number", id="unparseable-string"),
+            pytest.param(7.5, id="fraction"),
+            pytest.param(0, id="zero"),
+            pytest.param("-7", id="negative"),
+            pytest.param(float("inf"), id="infinite"),
             pytest.param({"spool_id": 1}, id="object"),
         ],
     )
@@ -721,6 +732,70 @@ class TestPrintActions:
             await client.aclose()
 
         assert seen[0].params["filename"] == "folder/cube.gcode"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            pytest.param(
+                httpx.Response(200, text="<html>Proxy reply</html>"), id="html"
+            ),
+            pytest.param(httpx.Response(204), id="empty"),
+            pytest.param(httpx.Response(200, text="ok"), id="plain-ok"),
+            pytest.param(httpx.Response(200, json="ok"), id="json-scalar"),
+            pytest.param(httpx.Response(200, json=["ok"]), id="json-list"),
+            pytest.param(httpx.Response(200, json={}), id="missing-result"),
+            pytest.param(httpx.Response(200, json={"result": True}), id="boolean"),
+            pytest.param(
+                httpx.Response(200, json={"result": {"status": "ok"}}),
+                id="object-result",
+            ),
+            pytest.param(httpx.Response(200, json={"result": "OK"}), id="wrong-result"),
+            pytest.param(
+                httpx.Response(200, json={"error": {"message": "printer failed"}}),
+                id="error",
+            ),
+            pytest.param(
+                httpx.Response(200, json={"result": "ok", "error": None}),
+                id="conflicting",
+            ),
+        ],
+    )
+    async def test_requires_an_unambiguous_json_start_receipt(
+        self, reply: httpx.Response
+    ) -> None:
+        client = _client(lambda _request: reply)
+        try:
+            with pytest.raises(MoonrakerError) as failure:
+                await client.start_print("cube.gcode")
+        finally:
+            await client.aclose()
+
+        assert getattr(failure.value, "code", None) == "dispatch_outcome_unknown"
+        assert str(failure.value) == "dispatch_outcome_unknown"
+
+    @pytest.mark.asyncio
+    async def test_returns_the_documented_start_receipt(self) -> None:
+        receipt = {"result": "ok"}
+        client = _client(lambda _request: httpx.Response(200, json=receipt))
+        try:
+            assert await client.start_print("cube.gcode") == receipt
+        finally:
+            await client.aclose()
+
+    @pytest.mark.asyncio
+    async def test_preserves_an_explicit_start_refusal(self) -> None:
+        client = _client(lambda _request: httpx.Response(409, text="already printing"))
+        try:
+            with pytest.raises(
+                MoonrakerError, match="moonraker 409: already printing"
+            ) as failure:
+                await client.start_print("cube.gcode")
+        finally:
+            await client.aclose()
+
+        assert failure.value.status_code == 409
+        assert getattr(failure.value, "code", None) != "dispatch_outcome_unknown"
 
     @pytest.mark.asyncio
     async def test_sends_a_gcode_script_verbatim(self) -> None:
@@ -1893,3 +1968,209 @@ class TestMoonrakerFactory:
         # the wrong protocol at the printer.
         with pytest.raises(ProviderError, match="provider_config_mismatch"):
             MoonrakerFactory().build(OctoPrintConfig("http://printer.local", API_KEY))
+
+
+INSTANCE = "0123456789abcdef0123456789abcdef"
+
+
+def _spoolman_host(
+    *,
+    components: list[str] | None = None,
+    failed: list[str] | None = None,
+    status: httpx.Response | None = None,
+    identity: httpx.Response | None = None,
+) -> Any:
+    """A Moonraker answering the three reads that establish Spoolman evidence."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/server/info":
+            return httpx.Response(
+                200,
+                json={
+                    "result": {
+                        "components": components or ["database", "spoolman"],
+                        "failed_components": failed or [],
+                    }
+                },
+            )
+        if request.url.path == "/server/spoolman/status":
+            return status or httpx.Response(
+                200,
+                json={
+                    "result": {
+                        "spoolman_connected": True,
+                        "spool_id": 4,
+                        "pending_reports": [],
+                    }
+                },
+            )
+        assert request.url.path == "/server/database/item"
+        assert dict(request.url.params) == {
+            "namespace": "moonraker",
+            "key": "instance_id",
+        }
+        return identity or httpx.Response(
+            200,
+            json={
+                "result": {
+                    "namespace": "moonraker",
+                    "key": "instance_id",
+                    "value": INSTANCE,
+                }
+            },
+        )
+
+    return handler
+
+
+class TestInspectSpoolman:
+    """Each answer becomes evidence or one stable reason, never an exception."""
+
+    @pytest.mark.asyncio
+    async def test_reads_native_tracking_from_a_loaded_component(self) -> None:
+        observation = await _client(_spoolman_host()).inspect_spoolman()
+
+        assert isinstance(observation, SpoolmanNativeStatus)
+        assert (observation.connected, observation.active_spool_id) == (True, 4)
+
+    @pytest.mark.asyncio
+    async def test_identifies_the_controller_when_spoolman_is_absent(self) -> None:
+        host = _spoolman_host(components=["database"], status=httpx.Response(404))
+
+        observation = await _client(host).inspect_spoolman()
+
+        assert isinstance(observation, SpoolmanComponentAbsent)
+        assert observation.instance_id.hex == INSTANCE
+
+    @pytest.mark.parametrize(
+        ("host", "reason"),
+        [
+            pytest.param(
+                _spoolman_host(failed=["spoolman"], components=["database"]),
+                SpoolmanUnavailableReason.COMPONENT_FAILED,
+                id="component-failed",
+            ),
+            pytest.param(
+                _spoolman_host(components=["database", "SPOOLMAN"]),
+                SpoolmanUnavailableReason.INCONSISTENT_COMPONENT,
+                id="case-variant-component",
+            ),
+            pytest.param(
+                _spoolman_host(status=httpx.Response(404)),
+                SpoolmanUnavailableReason.INCONSISTENT_COMPONENT,
+                id="loaded-without-route",
+            ),
+            pytest.param(
+                _spoolman_host(components=["database"]),
+                SpoolmanUnavailableReason.INCONSISTENT_COMPONENT,
+                id="route-without-component",
+            ),
+            pytest.param(
+                _spoolman_host(
+                    components=["database"],
+                    status=httpx.Response(404),
+                    identity=httpx.Response(404),
+                ),
+                SpoolmanUnavailableReason.INSTANCE_IDENTITY_UNAVAILABLE,
+                id="no-instance-identity",
+            ),
+            pytest.param(
+                _spoolman_host(
+                    components=["database"],
+                    status=httpx.Response(404),
+                    identity=httpx.Response(500),
+                ),
+                SpoolmanUnavailableReason.HTTP_ERROR,
+                id="identity-error",
+            ),
+            pytest.param(
+                _spoolman_host(status=httpx.Response(401)),
+                SpoolmanUnavailableReason.ACCESS_DENIED,
+                id="unauthorized",
+            ),
+            pytest.param(
+                _spoolman_host(status=httpx.Response(403)),
+                SpoolmanUnavailableReason.ACCESS_DENIED,
+                id="forbidden",
+            ),
+            pytest.param(
+                _spoolman_host(status=httpx.Response(302, headers={"location": "/"})),
+                SpoolmanUnavailableReason.HTTP_ERROR,
+                id="redirect-not-followed",
+            ),
+            pytest.param(
+                _spoolman_host(status=httpx.Response(200, json=[])),
+                SpoolmanUnavailableReason.INVALID_RESPONSE,
+                id="non-object",
+            ),
+            pytest.param(
+                _spoolman_host(status=httpx.Response(200, json={"result": {}})),
+                SpoolmanUnavailableReason.INVALID_RESPONSE,
+                id="malformed-status",
+            ),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_reports_why_evidence_is_unavailable(
+        self, host: Any, reason: SpoolmanUnavailableReason
+    ) -> None:
+        observation = await _client(host).inspect_spoolman()
+
+        assert observation == SpoolmanUnavailable(observation.observed_at, reason)
+
+    @pytest.mark.parametrize(
+        ("error", "reason"),
+        [
+            pytest.param(
+                httpx.ReadTimeout("slow"),
+                SpoolmanUnavailableReason.TIMEOUT,
+                id="transport-timeout",
+            ),
+            pytest.param(
+                httpx.ConnectError("refused"),
+                SpoolmanUnavailableReason.TRANSPORT_ERROR,
+                id="connect-error",
+            ),
+            pytest.param(
+                httpx.InvalidURL("bad host"),
+                SpoolmanUnavailableReason.TRANSPORT_ERROR,
+                id="invalid-url",
+            ),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_reports_a_transport_failure(
+        self, error: Exception, reason: SpoolmanUnavailableReason
+    ) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            raise error
+
+        observation = await _client(handler).inspect_spoolman()
+
+        assert isinstance(observation, SpoolmanUnavailable)
+        assert observation.reason is reason
+
+    @pytest.mark.asyncio
+    async def test_bounds_the_whole_inspection_by_one_deadline(self) -> None:
+        async def handler(request: httpx.Request) -> httpx.Response:
+            await asyncio.sleep(5)
+            return httpx.Response(200, json={})
+
+        transport = httpx.MockTransport(handler)
+        client = MoonrakerClient(
+            MoonrakerConfig(BASE_URL, API_KEY),
+            timeout=0.05,
+            http_client_factory=lambda: httpx.AsyncClient(transport=transport),
+        )
+
+        observation = await client.inspect_spoolman()
+
+        assert isinstance(observation, SpoolmanUnavailable)
+        assert observation.reason is SpoolmanUnavailableReason.TIMEOUT
+
+
+class TestDefaultWebSocketConnector:
+    def test_opens_nothing_until_entered(self) -> None:
+        connect = _default_websocket_connector("ws://printer.local:7125/websocket")
+
+        assert hasattr(connect, "__aenter__")

@@ -17,6 +17,8 @@ from app.db.models import (
     RoutingStrategy,
 )
 from app.schemas.editing import EditingBase
+from app.schemas.feed_assignments import FeedAssignmentRead, FeedSelection
+from app.schemas.materials import CompatibilityConfirmation
 from app.schemas.print_spools import SpoolPlanRequest
 from app.schemas.production_costing import JobProductionCost
 
@@ -294,6 +296,7 @@ TOOL_MAP_SCHEMA: dict[str, Any] = {
 
 
 class SendToPrinter(SpoolPlanRequest):
+    feed_assignment: list[FeedSelection] = Field(default_factory=list, max_length=256)
     """Upload (and optionally start) an Artifact.
 
     Spool labels are caller-supplied (the UI already has the spool list) and
@@ -310,6 +313,7 @@ class SendToPrinter(SpoolPlanRequest):
     # Untyped here so every violation answers ``tool_map_invalid``, not a
     # generic validation error (lax mode would also coerce bools and floats).
     tool_map: Any = Field(default=None, json_schema_extra=TOOL_MAP_SCHEMA)
+    compatibility_confirmation: CompatibilityConfirmation | None = None
 
     @field_validator("remote_filename")
     @classmethod
@@ -318,6 +322,7 @@ class SendToPrinter(SpoolPlanRequest):
 
 
 class StartPrinterFile(BaseModel):
+    feed_assignment: list[FeedSelection] = Field(default_factory=list, max_length=256)
     model_config = ConfigDict(extra="forbid")
 
     remote_filename: str = Field(min_length=1, max_length=512)
@@ -459,6 +464,10 @@ class PrintJobRead(BaseModel):
     routing_strategy: RoutingStrategy = RoutingStrategy.MANUAL
     queue_position: int = 0
     provider_job_id: Optional[str] = None
+    hold_reason: str | None = None
+    # Fleet can explain a pause without exposing the administrator's inventory.
+    stock_held: bool = Field(default=False, exclude_if=lambda held: not held)
+    feed_assignment: list[FeedAssignmentRead] = Field(default_factory=list)
     blocked_reason: Optional[str] = None
     dispatch_claimed_at: Optional[datetime] = None
     dispatch_attempts: int = 0

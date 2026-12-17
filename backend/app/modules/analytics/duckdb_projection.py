@@ -2,6 +2,7 @@
 
 import atexit
 import json
+import logging
 import shutil
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -17,6 +18,13 @@ from sqlmodel import Session
 
 from app.core.time import ensure_utc
 from app.db.models import PrintJobState
+from app.modules.analytics.cost_projection import (
+    committed_cost_snapshot,
+    cost_tables_match,
+    has_cost_layout,
+    publish_cost_tables,
+    stage_cost_tables,
+)
 from app.modules.analytics.generation import INSUFFICIENT_PROJECTION_SPACE
 from app.modules.analytics.layout import (
     ID_LIST,
@@ -61,6 +69,7 @@ class _OpenVault:
 
 _open_vault: _OpenVault | None = None
 _connection_lock = Lock()
+_cost_writer_lock = Lock()
 
 
 def _file_identity(path: Path) -> tuple[int, int] | None:
@@ -80,6 +89,30 @@ def _close_analytics_database() -> None:
             _open_vault = None
 
 
+logger = logging.getLogger(__name__)
+
+# DuckDB replays the whole write-ahead log whenever a process opens the file,
+# before its first read. The default 16 MiB threshold let telemetry writes keep
+# about 11 MiB there, several seconds of replay for the first analytics read
+# after every restart. A short log keeps that replay cheap.
+VAULT_SETTINGS = {**DUCKDB_SETTINGS, "checkpoint_threshold": "1MiB"}
+
+
+def _open_engine(path: Path) -> duckdb.DuckDBPyConnection:
+    pending_log = path.with_name(f"{path.name}.wal").exists()
+    engine = duckdb.connect(str(path), config=VAULT_SETTINGS)
+    if pending_log:
+        # Closing does not reliably fold a replayed log back into the file,
+        # and an unclean exit never does, so the next open would replay it
+        # again. Checkpoint once while no cursor exists. The replayed rows are
+        # already readable, so a failed checkpoint only defers the saving.
+        try:
+            engine.execute("CHECKPOINT")
+        except duckdb.Error:
+            logger.warning("analytics: could not checkpoint %s", path, exc_info=True)
+    return engine
+
+
 @contextmanager
 def connect(path: Path) -> Iterator[duckdb.DuckDBPyConnection]:
     """Reuse the vault's connection and give each caller an independent cursor."""
@@ -93,7 +126,7 @@ def connect(path: Path) -> Iterator[duckdb.DuckDBPyConnection]:
             if _open_vault is not None:
                 _open_vault.engine.close()
                 _open_vault = None
-            engine = duckdb.connect(str(path), config=DUCKDB_SETTINGS)
+            engine = _open_engine(path)
             _open_vault = _OpenVault(path, _file_identity(path), engine)
         cursor = _open_vault.engine.cursor()
     with cursor:
@@ -210,15 +243,27 @@ def _upsert(
     )
 
 
-def rebuild_print_projection(session: Session, path: Path) -> int:
-    """Replace the active projection only after the new snapshot is complete."""
+def _require_projection_space(path: Path) -> None:
     if path.exists() and shutil.disk_usage(path.parent).free < path.stat().st_size:
         raise RuntimeError(INSUFFICIENT_PROJECTION_SPACE)
+
+
+def rebuild_print_projection(session: Session, path: Path) -> int:
+    """Replace the active projection only after the new snapshot is complete."""
+    _require_projection_space(path)
     source = print_job_snapshot()
     expected = SnapshotProof()
-    with connect(path) as analytics:
+    # Serialize cost writers before pinning the SQL snapshot. A slower reader
+    # must not publish an older snapshot over a newer refresh.
+    with (
+        _cost_writer_lock,
+        committed_cost_snapshot(session),
+        connect(path) as analytics,
+    ):
         analytics.begin()
         try:
+            stage_cost_tables(session, analytics)
+            publish_cost_tables(analytics)
             for table in STATISTICS_TABLES:
                 _rebuild_statistics_table(session, analytics, table)
             _ensure_table(analytics, "print_job_build")
@@ -264,13 +309,53 @@ def projection_matches(session: Session, path: Path) -> bool:
         )
         while batch := cursor.fetchmany(4096):
             actual.add(batch)
-        return source_proof(session).covers(actual) and all(
+        legacy_matches = source_proof(session).covers(actual) and all(
             _table_exists(analytics, analytics_table(table))
             and _matches_statistics_table(
                 session, analytics, table, analytics_table(table)
             )
             for table in STATISTICS_TABLES
         )
+    return legacy_matches and _compare_cost_projection(session, path, publish=False)
+
+
+def refresh_cost_projection(session: Session, path: Path) -> bool:
+    """Reconcile the cost facts after commit, returning whether they changed.
+
+    The analytics scheduler or another serialized maintenance caller must
+    supply a clean SQL session and the active, enabled DuckDB projection.
+    """
+    if not path.is_file():
+        raise RuntimeError("analytics_cost_requires_active_projection")
+    _require_projection_space(path)
+    return not _compare_cost_projection(session, path, publish=True)
+
+
+def _compare_cost_projection(session: Session, path: Path, *, publish: bool) -> bool:
+    with (
+        _cost_writer_lock,
+        committed_cost_snapshot(session),
+        connect(path) as analytics,
+    ):
+        analytics.begin()
+        try:
+            if publish and not _table_exists(analytics, "print_job"):
+                raise RuntimeError("analytics_cost_requires_active_projection")
+            has_layout = has_cost_layout(analytics)
+            if publish or has_layout:
+                stage_cost_tables(session, analytics, temporary=not publish)
+            matches = has_layout and cost_tables_match(analytics)
+            if publish and not matches:
+                publish_cost_tables(analytics)
+        except BaseException:
+            analytics.rollback()
+            raise
+        if publish and not matches:
+            analytics.commit()
+        else:
+            # Verification and an unchanged refresh discard the staged tables.
+            analytics.rollback()
+        return matches
 
 
 def projected_monthly_totals(
@@ -362,10 +447,13 @@ def _upsert_statistics(
     _upsert(analytics, name, rows, table.columns)
 
 
-def dashboard_print_rows(path: Path, start_at: datetime | None) -> list[DashboardPrint]:
+def dashboard_print_rows(
+    path: Path, start_at: datetime | None, end_at: datetime
+) -> list[DashboardPrint]:
     lower_bound = (
         ensure_utc(start_at).replace(tzinfo=None) if start_at is not None else None
     )
+    upper_bound = ensure_utc(end_at).replace(tzinfo=None)
     with connect(path) as engine:
         rows = engine.execute(
             """
@@ -380,8 +468,9 @@ def dashboard_print_rows(path: Path, start_at: datetime | None) -> list[Dashboar
             LEFT JOIN analytics_collection AS collection
                 ON collection.id = model.collection_id AND collection.present
             WHERE job.state IS NOT NULL AND (?::TIMESTAMP IS NULL OR job.occurred_at >= ?)
+                AND job.occurred_at < ?
             ORDER BY job.id
             """,
-            [lower_bound, lower_bound],
+            [lower_bound, lower_bound, upper_bound],
         ).fetchall()
     return [DashboardPrint(PrintJobState(state), *values) for state, *values in rows]

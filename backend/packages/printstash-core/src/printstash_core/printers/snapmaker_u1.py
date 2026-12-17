@@ -55,6 +55,8 @@ _LIVE_STATES = frozenset({"printing", "paused"})
 class _StartRejected(MoonrakerHTTPError):
     """A 2xx answer or a foreign print that means the start definitely failed."""
 
+    code = "provider_command_rejected"
+
 
 def start_rejection(receipt: object) -> str | None:
     """The printer's message when ``receipt`` is the U1's 200 error answer."""
@@ -258,12 +260,10 @@ class SnapmakerU1Client(MoonrakerClient):
 
     # -- start --------------------------------------------------------------
 
-    async def start_print(self, remote_filename: str) -> dict[str, Any]:
-        receipt = await super().start_print(remote_filename)
+    def _reject_start_receipt(self, receipt: dict[str, Any]) -> None:
         message = start_rejection(receipt)
         if message is not None:
             raise _rejected(message)
-        return receipt
 
     # -- tool-mapped start --------------------------------------------------
 
@@ -274,6 +274,7 @@ class SnapmakerU1Client(MoonrakerClient):
         *,
         filament_types: Sequence[str | None] | None = None,
         still_wanted: Callable[[], Awaitable[bool]] | None = None,
+        before_start: Callable[[], Awaitable[object]] | None = None,
     ) -> dict[str, Any]:
         """Check, map, verify, re-check and start under one command lock.
 
@@ -294,6 +295,8 @@ class SnapmakerU1Client(MoonrakerClient):
                     await self._preflight_status_unlocked(), mapping, filament_types
                 )
                 await self._require_wanted(still_wanted)
+                if before_start is not None:
+                    await before_start()
             except Exception:
                 await self._reset_unlocked()
                 raise

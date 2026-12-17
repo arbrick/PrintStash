@@ -1,4 +1,4 @@
-"""Optional native ASCII STL decoding (``printstash_native.AsciiStlReader``).
+"""Optional native STL decoding and scan evidence.
 
 The native reader applies the Python reader's grammar and limits (line length,
 line count, source bytes, triangles and the deadline) and yields the same
@@ -21,15 +21,44 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
 
+class BinaryScan(Protocol):
+    """Owned coordinates, bounds and digest for a single complete pass."""
+
+    def update(self, block: bytes) -> None: ...
+
+    def evidence(self) -> tuple[int, bytes, list[float], list[float]]: ...
+
+
+def binary_decoder() -> Callable[[bytes, NDArray[np.float64]], None] | None:
+    """Resolve the bounded, in-place decoder once for a complete read."""
+    return getattr(native_render.kernels(), "decode_binary_into", None)
+
+
+def binary_scan() -> BinaryScan | None:
+    create = getattr(native_render.kernels(), "BinaryStlScan", None)
+    return create() if create is not None else None
+
+
 class AsciiLimits(Protocol):
     """The reader limits ``stl_reader.STLReadLimits`` carries."""
 
-    max_triangles: int
-    max_source_bytes: int
-    chunk_triangles: int
-    max_lines: int
-    max_line_bytes: int
-    deadline: float
+    @property
+    def max_triangles(self) -> int: ...
+
+    @property
+    def max_source_bytes(self) -> int: ...
+
+    @property
+    def chunk_triangles(self) -> int: ...
+
+    @property
+    def max_lines(self) -> int: ...
+
+    @property
+    def max_line_bytes(self) -> int: ...
+
+    @property
+    def deadline(self) -> float: ...
 
 
 # Native failure codes (``backend/rust/src/ascii.rs``); the caller maps them to

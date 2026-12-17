@@ -23,7 +23,11 @@ from app.db.models import CollectionRole, File, Model, User
 from app.db.projections import content_changed
 from app.db.scopes import live
 from app.modules.identity import rbac
-from app.modules.library.trash import record_source_tombstone
+from app.modules.library.trash import (
+    fence_revision_capture,
+    record_source_tombstone,
+    review_unavailable_revision,
+)
 
 
 class SQLRevisionUnitOfWork:
@@ -98,6 +102,7 @@ class SQLRevisionUnitOfWork:
     def apply(self, deletion: RevisionDeletion) -> None:
         assert self.model is not None
         file = self.files[deletion.file_id]
+        fence_revision_capture(self.session, file)
         now = utcnow()
         file.deleted_at = now
         file.deleted_by = self.actor.id
@@ -106,6 +111,7 @@ class SQLRevisionUnitOfWork:
         self.session.add(file)
         # Clear the old partial unique-index entry before promotion.
         self.session.flush()
+        review_unavailable_revision(self.session, file)
         if deletion.promote_file_id is not None:
             replacement = self.files[deletion.promote_file_id]
             replacement.is_recommended = True

@@ -18,7 +18,6 @@ import {
   CircleX,
   Layers,
   type LucideIcon,
-  Boxes,
   CheckSquare,
   Square,
   ArrowDown,
@@ -26,6 +25,7 @@ import {
   FileText,
   Trash2,
 } from "lucide-react";
+import { MultipartSet } from "@/components/ui/multipart-set";
 
 import { Chip } from "@/components/ui/chip";
 import { Modal } from "@/components/ui/modal";
@@ -531,7 +531,7 @@ function MultipartOverview({
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4">
             <div className="flex min-w-0 flex-1 items-start gap-3">
               <span className="flex h-8 w-8 shrink-0 items-center justify-center bg-muted/70 text-muted-foreground">
-                <Boxes className="h-4 w-4" aria-hidden />
+                <MultipartSet className="h-4 w-4" aria-hidden />
               </span>
               <div>
                 <h2 id="multipart-overview-parts" className="text-sm font-semibold">
@@ -722,7 +722,7 @@ function PartEditorRow({
   const { t } = useI18n();
   return (
     <fieldset
-      className="min-w-0 overflow-hidden rounded-lg border border-border bg-card"
+      className="relative min-w-0 overflow-hidden rounded-lg border border-border bg-card"
       aria-labelledby={`multipart-part-${part.id}`}
     >
       <legend className="sr-only">{part.name}</legend>
@@ -1447,8 +1447,8 @@ function MultipartDetail({ id }: { id: number }) {
         )}
       </header>
       {isEditing ? (
-        <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-4 py-5 pb-24 sm:px-6 md:pb-6">
-          <div className="grid min-w-0 items-start gap-5">
+        <div className="@container min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-4 py-5 pb-24 sm:px-6 md:pb-6">
+          <div className="grid min-w-0 items-start gap-5 @min-[58rem]:grid-cols-[minmax(0,1fr)_360px]">
             <section className="min-w-0 overflow-hidden rounded-lg border border-border bg-card [&>fieldset]:border-x-0 [&>fieldset]:border-t-0">
               <div className="border-b border-border px-5 py-4">
                 <div>
@@ -1520,7 +1520,7 @@ function MultipartDetail({ id }: { id: number }) {
                 </Button>
               </div>
             </section>
-            <aside className="grid min-w-0 gap-5 lg:grid-cols-2">
+            <aside className="grid min-w-0 gap-5">
               <section className="space-y-3 rounded-lg border border-border bg-card p-4">
                 <div>
                   <h2 className="font-semibold">{t("multipart.detailsHeading")}</h2>

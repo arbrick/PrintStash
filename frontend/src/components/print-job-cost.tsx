@@ -1,10 +1,13 @@
-import { formatNumber } from "@/lib/format";
+import { useAuth } from "@/lib/auth-context";
+import { formatMoney } from "@/lib/currency";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import type { JobProductionCost } from "@/types/production-costing";
 
 export function PrintJobCost({ cost }: { cost: JobProductionCost }) {
   useUiLocale();
+  const { user } = useAuth();
+  if (!user?.is_superuser) return null;
   const partial = cost.material === null || cost.machine === null;
   const label = partial
     ? cost.estimated
@@ -13,8 +16,7 @@ export function PrintJobCost({ cost }: { cost: JobProductionCost }) {
     : cost.estimated
       ? uiText("Estimated print cost")
       : uiText("Print cost");
-  const amount = (value: number) =>
-    formatNumber(value, { style: "currency", currency: cost.currency, maximumFractionDigits: 4 });
+  const amount = (value: number) => formatMoney(value, cost.currency);
 
   return (
     <div className="text-xs text-muted-foreground">

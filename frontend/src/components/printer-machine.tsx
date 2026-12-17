@@ -1,5 +1,7 @@
 import { useState } from "react";
 
+import { MoonrakerSpoolReference } from "@/components/printer-material-observation";
+import { filamanSpoolReference } from "@/features/printers/spool-display";
 import { Button } from "@/components/ui/button";
 import type { useMachineSetup } from "@/features/printers/materials";
 import { formatNumber } from "@/lib/format";
@@ -135,15 +137,26 @@ export function MachineMaterials({
   heading?: string;
 }) {
   const ams = new Map<string, Array<{ tray: string; slot: MaterialSlotRead }>>();
+  const boxes = new Map<string, Array<{ tray: string; slot: MaterialSlotRead }>>();
   const other: MaterialSlotRead[] = [];
   const external: MaterialSlotRead[] = [];
-  for (const slot of setup.slots) {
+  const slots = setup.slots.filter(
+    (slot) => slot.source !== "moonraker_spoolman" || slot.external_spool_id != null,
+  );
+  for (const slot of slots) {
     const match = slot.source === "bambu_ams" && /^ams:([^:]+):([^:]+)$/.exec(slot.slot_key);
+    const box = slot.source === "qidi_box" && /^qidi_box:(\d+):(\d+)$/.exec(slot.slot_key);
     if (match) {
       const [, unit, tray] = match;
       const bank = ams.get(unit) ?? [];
       bank.push({ tray, slot });
       ams.set(unit, bank);
+    } else if (box) {
+      // The key's Box index counts from zero; operators number Boxes from one.
+      const unit = String(Number(box[1]) + 1);
+      const bank = boxes.get(unit) ?? [];
+      bank.push({ tray: box[2], slot });
+      boxes.set(unit, bank);
     } else if (
       slot.source === "bambu_ams" &&
       (slot.slot_key === "external" || slot.slot_key === "external:254")
@@ -164,7 +177,7 @@ export function MachineMaterials({
           </Button>
         )}
       </div>
-      {setup.slots.length > 0 ? (
+      {slots.length > 0 ? (
         <div className="space-y-3">
           {[...ams].map(([unit, trays]) => (
             <section
@@ -191,6 +204,29 @@ export function MachineMaterials({
               </ul>
             </section>
           ))}
+          {[...boxes].map(([unit, positions]) => (
+            <section
+              key={`qidi-${unit}`}
+              aria-label={uiText("QIDI Box {value1}", { value1: unit })}
+              className="space-y-2"
+            >
+              <h3 className="font-mono text-xs font-medium text-muted-foreground">
+                {uiText("QIDI Box {value1}", { value1: unit })}
+              </h3>
+              <ul className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                {positions
+                  .sort((left, right) => Number(left.tray) - Number(right.tray))
+                  .map(({ tray, slot }) => (
+                    <li
+                      key={slot.slot_key}
+                      className="min-w-0 rounded-md border border-border bg-muted/30 p-2"
+                    >
+                      <MaterialSlot slot={slot} label={uiText("Slot {value1}", { value1: tray })} />
+                    </li>
+                  ))}
+              </ul>
+            </section>
+          ))}
           {external.length > 0 && (
             <div className="border-t border-border pt-2">
               {external.map((slot) => (
@@ -211,7 +247,7 @@ export function MachineMaterials({
           {other.length > 0 && (
             <ul className="divide-y divide-border">
               {other.map((slot) => (
-                <li key={slot.slot_key} className="py-2 first:pt-0 last:pb-0">
+                <li key={`${slot.source}:${slot.slot_key}`} className="py-2 first:pt-0 last:pb-0">
                   <MaterialSlot slot={slot} label={slot.label} />
                 </li>
               ))}
@@ -235,7 +271,9 @@ export function MachineMaterials({
 
 export function PrinterFeedRows({ setup }: { setup: ReturnType<typeof useMachineSetup> }) {
   const feeds = setup.slots.filter(
-    (slot) => slot.source === "manual" || slot.source === "moonraker_spoolman",
+    (slot) =>
+      slot.source === "manual" ||
+      (slot.source === "moonraker_spoolman" && slot.external_spool_id != null),
   );
 
   if (feeds.length === 0) {
@@ -253,7 +291,7 @@ export function PrinterFeedRows({ setup }: { setup: ReturnType<typeof useMachine
   return (
     <ul className="flex flex-wrap items-center gap-x-5 gap-y-2">
       {feeds.map((feed) => (
-        <li key={feed.slot_key} className="min-w-0">
+        <li key={`${feed.source}:${feed.slot_key}`} className="min-w-0">
           <MaterialSlot slot={feed} label={feed.label} feed />
         </li>
       ))}
@@ -270,12 +308,15 @@ function MaterialSlot({
   label: string;
   feed?: boolean;
 }) {
+  if (slot.source === "moonraker_spoolman") return <MoonrakerSpoolReference slot={slot} />;
+
   const color =
     slot.state === "loaded" && slot.color_hex && /^#[0-9a-f]{6}$/i.test(slot.color_hex)
       ? slot.color_hex
       : undefined;
   const loadedMaterial = slot.material_type ?? slot.spool_name;
   const stale = slot.stale && ` · ${uiText("Stale")}`;
+  const reference = filamanSpoolReference(slot);
   return (
     <div className="flex min-w-0 items-center gap-2 text-xs">
       <span
@@ -304,6 +345,7 @@ function MaterialSlot({
                 : knownUiText(slot.state)}
               {stale}
             </span>
+            {reference && <span className="block text-muted-foreground">{reference}</span>}
           </>
         )}
       </span>
